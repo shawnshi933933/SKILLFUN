@@ -281,10 +281,14 @@ export default function CreateSkill() {
   // True when the repo was fetched but only a README fallback was found (no skill.md / skillfun.json)
   const isReadmeFallback = gh.status === "found" && gh.fileType === "README.md";
 
+  // skill.md or skillfun.json must be present to proceed
+  const hasSkillManifest = gh.status === "found" && gh.fileType !== "README.md";
+
   const canNext = () => {
     if (step === 0) return (
       gh.status !== "loading" &&
       !duplicate &&
+      hasSkillManifest &&
       form.repoUrl.trim().includes("/") &&
       form.name.trim().length > 0
     );
@@ -824,9 +828,9 @@ export default function CreateSkill() {
                   ? <><Loader2 className="w-4 h-4 animate-spin" /> Fetching…</>
                   : <>Next <ArrowRight className="w-4 h-4" /></>}
               </Button>
-              {step === 0 && isReadmeFallback && (
+              {step === 0 && !hasSkillManifest && gh.status !== "loading" && gh.status !== "idle" && (
                 <p className="text-[11px] text-amber-400/80 text-right">
-                  No <span className="font-mono">skill.md</span> found — fields filled from README, review before continuing
+                  Add a <span className="font-mono">skill.md</span> or <span className="font-mono">skillfun.json</span> to your repo to continue
                 </p>
               )}
             </div>
