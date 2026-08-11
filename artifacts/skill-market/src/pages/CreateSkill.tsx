@@ -285,7 +285,6 @@ export default function CreateSkill() {
     if (step === 0) return (
       gh.status !== "loading" &&
       !duplicate &&
-      !isReadmeFallback &&
       form.repoUrl.trim().includes("/") &&
       form.name.trim().length > 0
     );
@@ -827,7 +826,7 @@ export default function CreateSkill() {
               </Button>
               {step === 0 && isReadmeFallback && (
                 <p className="text-[11px] text-amber-400/80 text-right">
-                  Add a <span className="font-mono">skill.md</span> or <span className="font-mono">skillfun.json</span> to your repo to continue
+                  No <span className="font-mono">skill.md</span> found — fields filled from README, review before continuing
                 </p>
               )}
             </div>
