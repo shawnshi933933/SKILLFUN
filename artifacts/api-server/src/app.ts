@@ -14,6 +14,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const app: Express = express();
 
+// Trust Replit's reverse proxy so req.secure and req.ip are correct.
+// Without this, express-session refuses to send Secure cookies (req.secure === false),
+// breaking every session-dependent feature (OAuth, wallet link, etc.) in production.
+app.set("trust proxy", 1);
+
 app.use(
   pinoHttp({
     logger,
