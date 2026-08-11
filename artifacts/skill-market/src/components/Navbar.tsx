@@ -1,5 +1,6 @@
 import { Link, useLocation } from "wouter";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
+import { useSwitchChain } from "wagmi";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, Menu, X, Plus, BookOpen } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
@@ -11,6 +12,7 @@ export default function Navbar() {
   const [showCreateMenu, setShowCreateMenu] = useState(false);
   const [showDocsMenu, setShowDocsMenu] = useState(false);
   const docsRef = useRef<HTMLDivElement>(null);
+  const { switchChain } = useSwitchChain();
 
   // Close docs dropdown on outside click
   useEffect(() => {
@@ -160,12 +162,48 @@ export default function Navbar() {
               )}
             </div>
 
-            {/* Wallet — RainbowKit ConnectButton */}
-            <ConnectButton
-              accountStatus="avatar"
-              chainStatus="none"
-              showBalance={{ smallScreen: false, largeScreen: true }}
-            />
+            {/* Wallet — RainbowKit ConnectButton (custom to handle wrong-network) */}
+            <ConnectButton.Custom>
+              {({ account, chain, openConnectModal, openAccountModal, mounted, authenticationStatus }) => {
+                const ready = mounted && authenticationStatus !== "loading";
+                const connected = ready && account && chain && (!authenticationStatus || authenticationStatus === "authenticated");
+                const wrongNetwork = connected && chain.unsupported;
+
+                if (!ready) return <div aria-hidden style={{ opacity: 0, pointerEvents: "none" }} />;
+
+                if (!connected) {
+                  return (
+                    <button
+                      onClick={openConnectModal}
+                      type="button"
+                      className="text-sm font-medium px-3 py-1.5 rounded-lg border border-primary/40 text-primary hover:bg-primary/10 transition-colors"
+                    >
+                      Connect Wallet
+                    </button>
+                  );
+                }
+
+                if (wrongNetwork) {
+                  return (
+                    <button
+                      onClick={() => switchChain({ chainId: 16661 })}
+                      type="button"
+                      className="text-sm font-medium px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/40 text-amber-400 hover:bg-amber-500/20 transition-colors"
+                    >
+                      Switch to 0G Network
+                    </button>
+                  );
+                }
+
+                return (
+                  <ConnectButton
+                    accountStatus="avatar"
+                    chainStatus="none"
+                    showBalance={{ smallScreen: false, largeScreen: true }}
+                  />
+                );
+              }}
+            </ConnectButton.Custom>
 
             {/* Mobile hamburger */}
             <button
