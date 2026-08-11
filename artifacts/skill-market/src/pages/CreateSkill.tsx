@@ -278,8 +278,17 @@ export default function CreateSkill() {
   // "My Repo" requires a GitHub session to verify ownership
   const needsGithubAuth = form.ownerMode === "mine" && !authMe?.githubUsername;
 
+  // True when the repo was fetched but only a README fallback was found (no skill.md / skillfun.json)
+  const isReadmeFallback = gh.status === "found" && gh.fileType === "README.md";
+
   const canNext = () => {
-    if (step === 0) return gh.status !== "loading" && !duplicate && form.repoUrl.trim().includes("/") && form.name.trim().length > 0;
+    if (step === 0) return (
+      gh.status !== "loading" &&
+      !duplicate &&
+      !isReadmeFallback &&
+      form.repoUrl.trim().includes("/") &&
+      form.name.trim().length > 0
+    );
     if (step === 1) return !!address && !ownershipMismatch && !needsGithubAuth;    // Ownership — wallet connected + GitHub verified (for "mine") + no mismatch
     if (step === 2) return parseFloat(form.basePrice) >= 0;   // Economics — only shown for "mine"
     return true;
@@ -806,15 +815,22 @@ export default function CreateSkill() {
           </Button>
 
           {step < STEPS.length - 1 ? (
-            <Button
-              className="bg-primary hover:bg-primary/90 gap-1"
-              onClick={goNext}
-              disabled={!canNext() || gh.status === "loading"}
-            >
-              {gh.status === "loading" && step === 0
-                ? <><Loader2 className="w-4 h-4 animate-spin" /> Fetching…</>
-                : <>Next <ArrowRight className="w-4 h-4" /></>}
-            </Button>
+            <div className="flex flex-col items-end gap-1">
+              <Button
+                className="bg-primary hover:bg-primary/90 gap-1"
+                onClick={goNext}
+                disabled={!canNext() || gh.status === "loading"}
+              >
+                {gh.status === "loading" && step === 0
+                  ? <><Loader2 className="w-4 h-4 animate-spin" /> Fetching…</>
+                  : <>Next <ArrowRight className="w-4 h-4" /></>}
+              </Button>
+              {step === 0 && isReadmeFallback && (
+                <p className="text-[11px] text-amber-400/80 text-right">
+                  Add a <span className="font-mono">skill.md</span> or <span className="font-mono">skillfun.json</span> to your repo to continue
+                </p>
+              )}
+            </div>
           ) : (
             <Button
               className="bg-primary hover:bg-primary/90 gap-2 min-w-[140px]"

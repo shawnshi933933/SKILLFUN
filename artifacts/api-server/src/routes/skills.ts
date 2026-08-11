@@ -103,7 +103,12 @@ router.get("/skills", async (req, res) => {
   const { status, owner, repo, tag } = req.query as Record<string, string | undefined>;
 
   const conditions: SQL[] = [];
-  if (status) conditions.push(eq(skillsTable.mintStatus, status as "pending" | "minting" | "minted" | "claimed"));
+  if (status) {
+    conditions.push(eq(skillsTable.mintStatus, status as "pending" | "minting" | "minted" | "claimed"));
+  } else {
+    // Public list: hide pending/minting skills — only show fully minted or claimed ones
+    conditions.push(inArray(skillsTable.mintStatus, ["minted", "claimed"]));
+  }
   if (owner) conditions.push(eq(skillsTable.ownerAddress, owner.toLowerCase()));
   if (repo)  conditions.push(sql`lower(rtrim(${skillsTable.repoUrl}, '/')) = lower(${repo.replace(/\/+$/, "")})`);
   // JSONB containment: meta->'tags' @> '["blockchain"]'
