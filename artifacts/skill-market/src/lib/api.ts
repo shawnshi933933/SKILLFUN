@@ -174,6 +174,9 @@ export const skillsApi = {
   get: (id: string) =>
     apiFetch<{ skill: DbSkill; onChain: OnChainSkillData | null }>(`/skills/${id}`),
 
+  getBundles: (id: string) =>
+    apiFetch<{ bundles: (DbBundle & { skillCount: number })[] }>(`/skills/${id}/bundles`),
+
   create: (input: CreateSkillInput) =>
     apiFetch<{ skill: DbSkill }>("/skills", {
       method: "POST",

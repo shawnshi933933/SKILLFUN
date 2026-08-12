@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import { db } from "@workspace/db";
-import { skillsTable, paymentProofsTable, curatorAuthorizationsTable, bundleSkillsTable, skillContentCacheTable, invocationLogsTable } from "@workspace/db";
+import { skillsTable, paymentProofsTable, curatorAuthorizationsTable, bundleSkillsTable, bundlesTable, skillContentCacheTable, invocationLogsTable } from "@workspace/db";
 import { analyzeSkillContent } from "../services/ai.js";
 import { eq, desc, and, SQL, count, isNull, isNotNull, getTableColumns, sql, inArray } from "drizzle-orm";
 import { generateId } from "../lib/id.js";
@@ -167,6 +167,38 @@ router.get("/skills/:id", async (req, res) => {
   }
 
   res.json({ skill, onChain });
+});
+
+// GET /api/skills/:id/bundles — return bundles that contain this skill
+router.get("/skills/:id/bundles", async (req, res) => {
+  const skillId = req.params.id as string;
+
+  // Find bundleIds that include this skill
+  const memberRows = await db
+    .select({ bundleId: bundleSkillsTable.bundleId })
+    .from(bundleSkillsTable)
+    .where(eq(bundleSkillsTable.skillId, skillId));
+
+  if (memberRows.length === 0) {
+    res.json({ bundles: [] });
+    return;
+  }
+
+  const bundleIds = memberRows.map(r => r.bundleId);
+
+  // Fetch bundle details + per-bundle skill count
+  const rows = await db
+    .select({
+      ...getTableColumns(bundlesTable),
+      skillCount: count(bundleSkillsTable.skillId),
+    })
+    .from(bundlesTable)
+    .leftJoin(bundleSkillsTable, eq(bundleSkillsTable.bundleId, bundlesTable.bundleId))
+    .where(inArray(bundlesTable.bundleId, bundleIds))
+    .groupBy(bundlesTable.bundleId)
+    .orderBy(desc(bundlesTable.createdAt));
+
+  res.json({ bundles: rows });
 });
 
 /**

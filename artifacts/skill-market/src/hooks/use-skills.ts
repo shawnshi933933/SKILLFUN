@@ -54,6 +54,15 @@ export function useBundleAnalytics(id: string | undefined) {
 // ---------------------------------------------------------------------------
 // Skill stats (public — invocation count + W0G earned)
 // ---------------------------------------------------------------------------
+export function useSkillBundles(id: string | undefined) {
+  return useQuery({
+    queryKey: ["skill-bundles", id],
+    queryFn: () => skillsApi.getBundles(id!),
+    enabled: !!id,
+    staleTime: 30_000,
+  });
+}
+
 export function useSkillStats(id: string | undefined) {
   return useQuery({
     queryKey: ["skill-stats", id],

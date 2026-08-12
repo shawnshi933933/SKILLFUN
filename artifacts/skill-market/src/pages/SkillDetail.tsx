@@ -1,13 +1,13 @@
-import { useRoute, useLocation } from "wouter";
+import { useRoute, useLocation, Link } from "wouter";
 import Navbar from "@/components/Navbar";
-import { useSkill, useChainOracle, useSkillStats } from "@/hooks/use-skills";
+import { useSkill, useChainOracle, useSkillStats, useSkillBundles } from "@/hooks/use-skills";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Bot, Lock, Shield, Clock, ArrowLeft, Hash, Zap, User,
   ExternalLink, Loader2, AlertCircle, CheckCircle2,
-  Github, Database, FileCode2, Download, KeyRound, RefreshCw,
+  Github, Database, FileCode2, Download, KeyRound, RefreshCw, Layers,
 } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
@@ -52,6 +52,10 @@ export default function SkillDetail() {
     isFetching: statsRefetching,
     dataUpdatedAt: statsUpdatedAt,
   } = useSkillStats(params?.id);
+
+  // Bundles that contain this skill
+  const { data: skillBundlesData } = useSkillBundles(params?.id);
+  const bundlesContainingSkill = skillBundlesData?.bundles ?? [];
 
   if (isLoading) {
     return (
@@ -247,6 +251,11 @@ export default function SkillDetail() {
                 <TabsTrigger value="meta">Metadata</TabsTrigger>
                 <TabsTrigger value="chain">On-Chain</TabsTrigger>
                 <TabsTrigger value="activity">Activity</TabsTrigger>
+                {bundlesContainingSkill.length > 0 && (
+                  <TabsTrigger value="bundles">
+                    Bundles ({bundlesContainingSkill.length})
+                  </TabsTrigger>
+                )}
               </TabsList>
 
               <TabsContent value="activity" className="mt-4">
@@ -277,6 +286,34 @@ export default function SkillDetail() {
                       <p className="text-xs text-muted-foreground/60">Live invocation records will appear here once agents start invoking this skill</p>
                     </div>
                   )}
+                </div>
+              </TabsContent>
+
+              {/* Bundles tab — visible only when this skill is in ≥1 bundle */}
+              <TabsContent value="bundles" className="mt-4">
+                <div className="space-y-2">
+                  {bundlesContainingSkill.map((bundle) => (
+                    <Link key={bundle.bundleId} href={`/app/bundle/${bundle.bundleId}`}>
+                      <div className="flex items-center gap-3 bg-card border border-border rounded-xl px-4 py-3 hover:bg-muted/60 transition-colors cursor-pointer">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                          <Layers className="w-4 h-4 text-primary" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="font-medium text-sm truncate">{bundle.name}</div>
+                          {bundle.description && (
+                            <div className="text-xs text-muted-foreground truncate">{bundle.description}</div>
+                          )}
+                          <div className="text-xs text-muted-foreground font-mono truncate">
+                            {bundle.ownerAddress.slice(0, 6)}…{bundle.ownerAddress.slice(-4)}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 text-xs text-muted-foreground whitespace-nowrap">
+                          {bundle.skillCount} skill{bundle.skillCount !== 1 ? "s" : ""}
+                        </div>
+                        <ExternalLink className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      </div>
+                    </Link>
+                  ))}
                 </div>
               </TabsContent>
 
