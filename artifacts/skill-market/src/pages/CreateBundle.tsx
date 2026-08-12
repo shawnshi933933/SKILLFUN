@@ -24,7 +24,7 @@ interface FormData {
   name: string;
   description: string;
   workflow: string;
-  tags: string;
+  tags: string[];
   markup: number;
   selectedSkillIds: string[];
   /** Per-call price in W0G (decimal, e.g. "0.01"). Empty string = free. */
@@ -102,7 +102,7 @@ export default function CreateBundle() {
     name: "",
     description: "",
     workflow: "",
-    tags: "",
+    tags: [],
     markup: 15,
     selectedSkillIds: [],
     servicePriceW0G: "",
@@ -198,9 +198,7 @@ export default function CreateBundle() {
           servicePrice: servicePriceWei,
           meta: {
             workflow: form.workflow || undefined,
-            tags: form.tags
-              ? form.tags.split(",").map((t) => t.trim()).filter(Boolean)
-              : undefined,
+            tags: form.tags.length > 0 ? form.tags : undefined,
             markup: form.markup,
           },
         },
@@ -294,14 +292,47 @@ export default function CreateBundle() {
                 />
               </div>
               <div>
-                <label className="text-sm text-muted-foreground mb-1.5 block">Tags (comma-separated)</label>
-                <Input
-                  value={form.tags}
-                  onChange={(e) => update("tags", e.target.value)}
-                  placeholder="DeFi, Trading, Alpha"
-                  className="bg-background border-border"
-                  data-testid="input-bundle-tags"
-                />
+                <div className="flex items-center gap-2 mb-1.5">
+                  <label className="text-sm text-muted-foreground">Tags</label>
+                  {form.tags.length > 0 && (
+                    <span className="text-xs text-primary font-medium">
+                      ({form.tags.length} selected)
+                    </span>
+                  )}
+                </div>
+                {allTags.length === 0 ? (
+                  <p className="text-xs text-muted-foreground/60 py-2">
+                    No tags available yet — publish Skills first.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5" data-testid="input-bundle-tags">
+                    {allTags.map((tag) => {
+                      const selected = form.tags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() =>
+                            update(
+                              "tags",
+                              selected
+                                ? form.tags.filter((t) => t !== tag)
+                                : [...form.tags, tag],
+                            )
+                          }
+                          className={[
+                            "px-2.5 py-1 rounded-full text-xs font-medium border transition-colors",
+                            selected
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-card text-muted-foreground border-border hover:border-primary/50 hover:text-foreground",
+                          ].join(" ")}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -701,7 +732,7 @@ export default function CreateBundle() {
                             setDeployState("idle");
                             setDeployError(null);
                             setCreatedBundleId(null);
-                            setForm({ name: "", description: "", workflow: "", tags: "", markup: 15, selectedSkillIds: [], servicePriceW0G: "" });
+                            setForm({ name: "", description: "", workflow: "", tags: [], markup: 15, selectedSkillIds: [], servicePriceW0G: "" });
                           }}
                           data-testid="button-create-another"
                         >
