@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useSearch, Link } from "wouter";
 import Navbar from "@/components/Navbar";
 import SkillCard, { type SkillCardData } from "@/components/SkillCard";
@@ -118,15 +118,84 @@ export default function Market() {
   const skills  = useMemo(() => (skillsData?.skills  ?? []).map(adaptSkill), [skillsData]);
   const bundles = useMemo(() => (bundlesData?.bundles ?? []).map(adaptBundle), [bundlesData]);
 
-  // Collect all unique tags across all skills, sorted alphabetically
-  const allTags = Array.from(
-    new Set(skills.flatMap((s) => s.tags))
-  ).sort();
+  // Collect unique tags sorted by frequency (most-used first)
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    skills.forEach(s => s.tags.forEach(t => counts.set(t, (counts.get(t) ?? 0) + 1)));
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  }, [skills]);
 
-  // Collect all unique tags across all bundles, sorted alphabetically
-  const allBundleTags = Array.from(
-    new Set(bundles.flatMap((b) => b.tags))
-  ).sort();
+  const allBundleTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    bundles.forEach(b => b.tags.forEach(t => counts.set(t, (counts.get(t) ?? 0) + 1)));
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  }, [bundles]);
+
+  // Tag cloud collapse state
+  const [showAllTags,        setShowAllTags]        = useState(false);
+  const [showAllBundleTags,  setShowAllBundleTags]  = useState(false);
+  const [tagsOverflow,       setTagsOverflow]       = useState(false);
+  const [bundleTagsOverflow, setBundleTagsOverflow] = useState(false);
+  // Dynamic 2-row heights computed from actual rendered tag height + gap
+  const [twoRowHeight,       setTwoRowHeight]       = useState(58);
+  const [bundleTwoRowHeight, setBundleTwoRowHeight] = useState(58);
+  const tagCloudRef        = useRef<HTMLDivElement>(null);
+  const bundleTagCloudRef  = useRef<HTMLDivElement>(null);
+
+  // Measure actual 2-row height using the first rendered tag button, then
+  // watch for container-width changes via ResizeObserver so the clamp stays
+  // correct after the viewport is resized.
+  useEffect(() => {
+    const el = tagCloudRef.current;
+    if (!el) return;
+    function measure() {
+      const firstTag = el!.querySelector<HTMLElement>("[data-tag-btn]");
+      if (!firstTag) return;
+      const h   = firstTag.offsetHeight;
+      const GAP = 6; // gap-1.5 = 6px
+      const limit = h * 2 + GAP;
+      setTwoRowHeight(limit);
+      setTagsOverflow(el!.scrollHeight > limit + 2);
+    }
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  // Re-run when tag list changes or the cloud is collapsed again (showAllTags→false)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allTags, showAllTags]);
+
+  useEffect(() => {
+    const el = bundleTagCloudRef.current;
+    if (!el) return;
+    function measure() {
+      const firstTag = el!.querySelector<HTMLElement>("[data-tag-btn]");
+      if (!firstTag) return;
+      const h   = firstTag.offsetHeight;
+      const GAP = 6;
+      const limit = h * 2 + GAP;
+      setBundleTwoRowHeight(limit);
+      setBundleTagsOverflow(el!.scrollHeight > limit + 2);
+    }
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allBundleTags, showAllBundleTags]);
+
+  // Pagination
+  const PAGE_SIZE = 100;
+  const [skillPage,  setSkillPage]  = useState(1);
+  const [bundlePage, setBundlePage] = useState(1);
+
+  // Stable string key for selectedTags (Set → sorted CSV) so effects don't
+  // fire on every render when a new Set object is created with the same content.
+  const selectedTagsKey = useMemo(() => [...selectedTags].sort().join(","), [selectedTags]);
+
+  // Reset pages when filters / sort change
+  useEffect(() => { setSkillPage(1); },  [search, selectedTagsKey, sortKey, sortDir, encryptedOnly]);
+  useEffect(() => { setBundlePage(1); }, [search, selectedTagsKey, sortKey, sortDir]);
 
   function toggleTag(tag: string) {
     setSelectedTags((prev) => {
@@ -178,6 +247,15 @@ export default function Market() {
       }
     });
   }, [bundles, search, selectedTags, sortKey, sortDir]);
+
+  // Hoisted total-pages — shared between clamping effects and the grid JSX
+  const skillTotalPages  = Math.max(1, Math.ceil(filteredSkills.length  / PAGE_SIZE));
+  const bundleTotalPages = Math.max(1, Math.ceil(filteredBundles.length / PAGE_SIZE));
+
+  // Clamp current page when filtered data shrinks (e.g. user adds a tag filter
+  // while on page 3 and the result set now only spans 1 page).
+  useEffect(() => { setSkillPage(p  => Math.min(p, skillTotalPages));  }, [skillTotalPages]);
+  useEffect(() => { setBundlePage(p => Math.min(p, bundleTotalPages)); }, [bundleTotalPages]);
 
   const totalInvocations = skills.reduce((s, k) => s + k.invocations, 0);
 
@@ -274,71 +352,105 @@ export default function Market() {
           })}
         </div>
 
-        {/* Tag cloud — shown only on skills tab when there are tags */}
+        {/* Tag cloud — skills tab */}
         {tab === "skills" && allTags.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 mb-6" data-testid="tag-cloud">
-            <span className="text-xs text-muted-foreground mr-1">Tags:</span>
-            {allTags.map((tag) => {
-              const active = selectedTags.has(tag);
-              return (
+          <div className="mb-6" data-testid="tag-cloud">
+            <div
+              ref={tagCloudRef}
+              className="flex flex-wrap items-center gap-1.5"
+              style={{ maxHeight: showAllTags ? undefined : `${twoRowHeight}px`, overflow: "hidden" }}
+            >
+              <span className="text-xs text-muted-foreground mr-1">Tags:</span>
+              {allTags.map((tag) => {
+                const active = selectedTags.has(tag);
+                return (
+                  <button
+                    key={tag}
+                    data-tag-btn
+                    onClick={() => toggleTag(tag)}
+                    data-testid={`tag-${tag}`}
+                    className={`px-2 py-0.5 rounded-full text-xs font-medium border transition-colors ${
+                      active
+                        ? "bg-accent/20 text-accent border-accent/40"
+                        : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-border"
+                    }`}
+                  >
+                    {active && <span className="mr-1">✕</span>}
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-3 mt-1.5">
+              {(tagsOverflow || showAllTags) && (
                 <button
-                  key={tag}
-                  onClick={() => toggleTag(tag)}
-                  data-testid={`tag-${tag}`}
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium border transition-colors ${
-                    active
-                      ? "bg-accent/20 text-accent border-accent/40"
-                      : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-border"
-                  }`}
+                  onClick={() => setShowAllTags(v => !v)}
+                  className="text-xs text-muted-foreground hover:text-foreground transition-colors"
                 >
-                  {active && <span className="mr-1">✕</span>}
-                  {tag}
+                  {showAllTags ? "Show less ▴" : `Show all (${allTags.length}) ▾`}
                 </button>
-              );
-            })}
-            {selectedTags.size > 0 && (
-              <button
-                onClick={() => setSelectedTags(new Set())}
-                className="ml-1 text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors"
-                data-testid="tag-clear"
-              >
-                Clear
-              </button>
-            )}
+              )}
+              {selectedTags.size > 0 && (
+                <button
+                  onClick={() => setSelectedTags(new Set())}
+                  className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors"
+                  data-testid="tag-clear"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Tag cloud — shown only on bundles tab when there are tags */}
+        {/* Tag cloud — bundles tab */}
         {tab === "bundles" && allBundleTags.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 mb-6" data-testid="bundle-tag-cloud">
-            <span className="text-xs text-muted-foreground mr-1">Tags:</span>
-            {allBundleTags.map((tag) => {
-              const active = selectedTags.has(tag);
-              return (
+          <div className="mb-6" data-testid="bundle-tag-cloud">
+            <div
+              ref={bundleTagCloudRef}
+              className="flex flex-wrap items-center gap-1.5"
+              style={{ maxHeight: showAllBundleTags ? undefined : `${bundleTwoRowHeight}px`, overflow: "hidden" }}
+            >
+              <span className="text-xs text-muted-foreground mr-1">Tags:</span>
+              {allBundleTags.map((tag) => {
+                const active = selectedTags.has(tag);
+                return (
+                  <button
+                    key={tag}
+                    data-tag-btn
+                    onClick={() => toggleTag(tag)}
+                    data-testid={`bundle-tag-${tag}`}
+                    className={`px-2 py-0.5 rounded-full text-xs font-medium border transition-colors ${
+                      active
+                        ? "bg-accent/20 text-accent border-accent/40"
+                        : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-border"
+                    }`}
+                  >
+                    {active && <span className="mr-1">✕</span>}
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-3 mt-1.5">
+              {(bundleTagsOverflow || showAllBundleTags) && (
                 <button
-                  key={tag}
-                  onClick={() => toggleTag(tag)}
-                  data-testid={`bundle-tag-${tag}`}
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium border transition-colors ${
-                    active
-                      ? "bg-accent/20 text-accent border-accent/40"
-                      : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-border"
-                  }`}
+                  onClick={() => setShowAllBundleTags(v => !v)}
+                  className="text-xs text-muted-foreground hover:text-foreground transition-colors"
                 >
-                  {active && <span className="mr-1">✕</span>}
-                  {tag}
+                  {showAllBundleTags ? "Show less ▴" : `Show all (${allBundleTags.length}) ▾`}
                 </button>
-              );
-            })}
-            {selectedTags.size > 0 && (
-              <button
-                onClick={() => setSelectedTags(new Set())}
-                className="ml-1 text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors"
-                data-testid="bundle-tag-clear"
-              >
-                Clear
-              </button>
-            )}
+              )}
+              {selectedTags.size > 0 && (
+                <button
+                  onClick={() => setSelectedTags(new Set())}
+                  className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors"
+                  data-testid="bundle-tag-clear"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -369,11 +481,24 @@ export default function Market() {
                 cta={{ href: "/app/create", label: "Register a Skill" }}
               />
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="skills-grid">
-                {filteredSkills.map((skill) => (
-                  <SkillCard key={skill.id} skill={skill} />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="skills-grid">
+                  {filteredSkills.slice((skillPage - 1) * PAGE_SIZE, skillPage * PAGE_SIZE).map((skill) => (
+                    <SkillCard key={skill.id} skill={skill} />
+                  ))}
+                </div>
+                {skillTotalPages > 1 && (
+                  <div className="flex items-center justify-center gap-4 mt-8">
+                    <Button variant="outline" size="sm" onClick={() => setSkillPage(p => p - 1)} disabled={skillPage === 1}>
+                      ← Previous
+                    </Button>
+                    <span className="text-sm text-muted-foreground">Page {skillPage} of {skillTotalPages}</span>
+                    <Button variant="outline" size="sm" onClick={() => setSkillPage(p => p + 1)} disabled={skillPage === skillTotalPages}>
+                      Next →
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
@@ -389,11 +514,24 @@ export default function Market() {
                 cta={{ href: "/app/create-bundle", label: "Create a Bundle" }}
               />
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="bundles-grid">
-                {filteredBundles.map((bundle) => (
-                  <BundleCard key={bundle.id} bundle={bundle} />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="bundles-grid">
+                  {filteredBundles.slice((bundlePage - 1) * PAGE_SIZE, bundlePage * PAGE_SIZE).map((bundle) => (
+                    <BundleCard key={bundle.id} bundle={bundle} />
+                  ))}
+                </div>
+                {bundleTotalPages > 1 && (
+                  <div className="flex items-center justify-center gap-4 mt-8">
+                    <Button variant="outline" size="sm" onClick={() => setBundlePage(p => p - 1)} disabled={bundlePage === 1}>
+                      ← Previous
+                    </Button>
+                    <span className="text-sm text-muted-foreground">Page {bundlePage} of {bundleTotalPages}</span>
+                    <Button variant="outline" size="sm" onClick={() => setBundlePage(p => p + 1)} disabled={bundlePage === bundleTotalPages}>
+                      Next →
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
