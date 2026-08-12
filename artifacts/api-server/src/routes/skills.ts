@@ -106,8 +106,11 @@ router.get("/skills", async (req, res) => {
   if (status) {
     conditions.push(eq(skillsTable.mintStatus, status as "pending" | "minting" | "minted" | "claimed"));
   } else {
-    // Public list: hide pending/minting skills — only show fully minted or claimed ones
+    // Public list: only show skills that are confirmed on-chain (mintStatus minted/claimed
+    // AND token_id IS NOT NULL). Records stuck with mintStatus='minted' but no token_id
+    // are failed/abandoned mints — exclude them from public views and duplicate checks.
     conditions.push(inArray(skillsTable.mintStatus, ["minted", "claimed"]));
+    conditions.push(isNotNull(skillsTable.tokenId));
   }
   if (owner) conditions.push(eq(skillsTable.ownerAddress, owner.toLowerCase()));
   if (repo)  conditions.push(sql`lower(rtrim(${skillsTable.repoUrl}, '/')) = lower(${repo.replace(/\/+$/, "")})`);
@@ -300,8 +303,10 @@ router.post("/skills/prepare-mint", async (req, res) => {
   // ─────────────────────────────────────────────────────────────────────────
 
   // ── Repo uniqueness guard ────────────────────────────────────────────────
-  // Block minting if this repo already has a minted or claimed Skill NFT.
-  // Pending records (not yet on-chain) are ignored — they may be stale drafts.
+  // Block minting only when this repo already has a *confirmed* on-chain NFT:
+  //   mintStatus IN ('minted','claimed') AND token_id IS NOT NULL.
+  // Records that are stuck with mintStatus='minted' but token_id=NULL are
+  // stale/failed mints — they must NOT block a fresh attempt.
   // Use sql`lower()` to tolerate case differences, and strip trailing slash
   // from stored values so old records with a trailing slash are also caught.
   let existing: { skillId: string; tokenId: number | null; repoUrl: string } | undefined;
@@ -313,6 +318,7 @@ router.post("/skills/prepare-mint", async (req, res) => {
         and(
           sql`lower(rtrim(${skillsTable.repoUrl}, '/')) = lower(${normalizedRepoUrl})`,
           inArray(skillsTable.mintStatus, ["minted", "claimed"]),
+          isNotNull(skillsTable.tokenId),
         )
       )
       .limit(1);
