@@ -619,4 +619,25 @@ export const adminApi = {
   /** Fetch platform config (deployer address, oracle address). */
   getConfig: () =>
     apiFetch<{ deployerAddress: string; oracleAddress: string }>("/admin/config"),
+
+  /**
+   * List every unique tag across ALL skills and bundles (no status/limit filter).
+   * Deployer-wallet only.
+   */
+  listTags: (sigHeader: string) =>
+    apiFetch<{ tags: { tag: string; skillCount: number; bundleCount: number; total: number }[] }>(
+      "/admin/tags",
+      { headers: { "X-Wallet-Signature": sigHeader } }
+    ),
+
+  /**
+   * Merge one or more tags into a single canonical name across all Skills and Bundles.
+   * Deployer-wallet only. Returns counts of updated rows.
+   */
+  mergeTags: (fromTags: string[], toTag: string, sigHeader: string) =>
+    apiFetch<{ updatedSkills: number; updatedBundles: number }>("/admin/tags/merge", {
+      method: "POST",
+      headers: { "X-Wallet-Signature": sigHeader },
+      body: JSON.stringify({ fromTags, toTag }),
+    }),
 };

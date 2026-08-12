@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
-import { pendingClaimsTable, skillsTable } from "@workspace/db";
+import { pendingClaimsTable, skillsTable, bundlesTable } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware } from "../middleware/auth.js";
@@ -236,6 +236,132 @@ router.get(
 
     const skills = await db.select().from(skillsTable).orderBy(skillsTable.createdAt);
     res.json({ skills });
+  }
+);
+
+/**
+ * GET /api/admin/tags
+ *
+ * Returns every unique tag across ALL skills and bundles (no status/limit filter),
+ * with per-tag skill and bundle counts. Admin-only.
+ */
+router.get(
+  "/admin/tags",
+  authMiddleware("admin:list-tags"),
+  async (req, res) => {
+    if (!PLATFORM_OWNER || req.walletAddress?.toLowerCase() !== PLATFORM_OWNER) {
+      apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+      return;
+    }
+
+    const [allSkills, allBundles] = await Promise.all([
+      db.select({ skillId: skillsTable.skillId, meta: skillsTable.meta }).from(skillsTable),
+      db.select({ bundleId: bundlesTable.bundleId, meta: bundlesTable.meta }).from(bundlesTable),
+    ]);
+
+    const counts = new Map<string, { skillCount: number; bundleCount: number }>();
+    for (const skill of allSkills) {
+      const tags = ((skill.meta as Record<string, unknown>)?.tags as string[] | undefined) ?? [];
+      for (const t of tags) {
+        if (typeof t !== "string") continue;
+        const prev = counts.get(t) ?? { skillCount: 0, bundleCount: 0 };
+        counts.set(t, { ...prev, skillCount: prev.skillCount + 1 });
+      }
+    }
+    for (const bundle of allBundles) {
+      const tags = ((bundle.meta as Record<string, unknown>)?.tags as string[] | undefined) ?? [];
+      for (const t of tags) {
+        if (typeof t !== "string") continue;
+        const prev = counts.get(t) ?? { skillCount: 0, bundleCount: 0 };
+        counts.set(t, { ...prev, bundleCount: prev.bundleCount + 1 });
+      }
+    }
+
+    const tags = Array.from(counts.entries())
+      .map(([tag, c]) => ({ tag, skillCount: c.skillCount, bundleCount: c.bundleCount, total: c.skillCount + c.bundleCount }))
+      .sort((a, b) => b.total - a.total || a.tag.localeCompare(b.tag));
+
+    res.json({ tags });
+  }
+);
+
+/**
+ * POST /api/admin/tags/merge
+ *
+ * Merges one or more tags into a single canonical name across all Skills and Bundles.
+ * Body: { fromTags: string[], toTag: string }
+ * Returns: { updatedSkills: number, updatedBundles: number }
+ * The entire operation runs inside a single DB transaction.
+ */
+router.post(
+  "/admin/tags/merge",
+  authMiddleware("admin:tag-merge"),
+  async (req, res) => {
+    if (!PLATFORM_OWNER || req.walletAddress?.toLowerCase() !== PLATFORM_OWNER) {
+      apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+      return;
+    }
+
+    const { fromTags, toTag } = req.body as { fromTags: unknown; toTag: unknown };
+
+    if (!Array.isArray(fromTags) || fromTags.length === 0 || fromTags.some(t => typeof t !== "string")) {
+      apiError(res, ErrorCode.INVALID_INPUT, "fromTags must be a non-empty array of strings");
+      return;
+    }
+    if (typeof toTag !== "string" || !toTag.trim()) {
+      apiError(res, ErrorCode.INVALID_INPUT, "toTag must be a non-empty string");
+      return;
+    }
+
+    const fromSet = new Set(fromTags as string[]);
+    const canonical = (toTag as string).trim();
+
+    function recomputeTags(currentTags: unknown): string[] | null {
+      if (!Array.isArray(currentTags)) return null;
+      const tags = currentTags.filter((t): t is string => typeof t === "string");
+      const hasOverlap = tags.some(t => fromSet.has(t));
+      if (!hasOverlap) return null; // no overlap — row unchanged
+      const filtered = tags.filter(t => !fromSet.has(t));
+      if (!filtered.includes(canonical)) filtered.push(canonical);
+      return filtered;
+    }
+
+    // ── Execute inside a transaction so partial failures roll back ────────────
+    const { updatedSkills, updatedBundles } = await db.transaction(async (tx) => {
+      const [allSkills, allBundles] = await Promise.all([
+        tx.select().from(skillsTable),
+        tx.select().from(bundlesTable),
+      ]);
+
+      let updatedSkills = 0;
+      for (const skill of allSkills) {
+        const meta = (skill.meta ?? {}) as Record<string, unknown>;
+        const newTags = recomputeTags(meta.tags);
+        if (newTags === null) continue;
+        await tx
+          .update(skillsTable)
+          .set({ meta: { ...meta, tags: newTags }, updatedAt: new Date() })
+          .where(eq(skillsTable.skillId, skill.skillId));
+        updatedSkills++;
+      }
+
+      let updatedBundles = 0;
+      for (const bundle of allBundles) {
+        const meta = (bundle.meta ?? {}) as Record<string, unknown>;
+        const newTags = recomputeTags(meta.tags);
+        if (newTags === null) continue;
+        await tx
+          .update(bundlesTable)
+          .set({ meta: { ...meta, tags: newTags }, updatedAt: new Date() })
+          .where(eq(bundlesTable.bundleId, bundle.bundleId));
+        updatedBundles++;
+      }
+
+      return { updatedSkills, updatedBundles };
+    });
+
+    logger.info({ fromTags, toTag: canonical, updatedSkills, updatedBundles }, "tags merged");
+    res.json({ updatedSkills, updatedBundles });
   }
 );
 

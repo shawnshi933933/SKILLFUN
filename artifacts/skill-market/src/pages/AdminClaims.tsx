@@ -18,8 +18,9 @@ import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { SkillFunOracle_ABI } from "@workspace/abi";
 import {
   Shield, Loader2, CheckCircle2, XCircle, Clock, RefreshCw,
-  ChevronDown, ChevronUp, AlertTriangle, Zap, Terminal, ArrowRight,
+  ChevronDown, ChevronUp, AlertTriangle, Zap, Terminal, ArrowRight, Tag,
 } from "lucide-react";
+import { Link } from "wouter";
 import { useEip712Sign } from "@/hooks/use-eip712";
 import { adminApi } from "@/lib/api";
 import type { DbClaim } from "@/lib/api";
@@ -518,6 +519,12 @@ export default function AdminClaims() {
             <div className="flex items-center gap-2 mb-1">
               <Shield className="w-5 h-5 text-purple-400" />
               <h1 className="text-2xl font-semibold">Claim Review</h1>
+              <Link href="/app/admin/tags">
+                <span className="ml-2 flex items-center gap-1 text-xs text-purple-400 hover:text-purple-300 transition-colors cursor-pointer border border-purple-500/30 rounded-full px-2.5 py-0.5 bg-purple-500/10 hover:bg-purple-500/20">
+                  <Tag className="w-3 h-3" />
+                  Tag Manager
+                </span>
+              </Link>
             </div>
             <p className="text-sm text-muted-foreground">
               Connected as{" "}
