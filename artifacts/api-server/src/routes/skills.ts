@@ -3,7 +3,7 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { skillsTable, paymentProofsTable, curatorAuthorizationsTable, bundleSkillsTable, skillContentCacheTable, invocationLogsTable } from "@workspace/db";
 import { analyzeSkillContent } from "../services/ai.js";
-import { eq, desc, and, SQL, count, isNull, getTableColumns, sql, inArray } from "drizzle-orm";
+import { eq, desc, and, SQL, count, isNull, isNotNull, getTableColumns, sql, inArray } from "drizzle-orm";
 import { generateId } from "../lib/id.js";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware, verifyWalletSignature } from "../middleware/auth.js";
