@@ -8,18 +8,11 @@ import { getOnChainOwner, mintSkillOnChain } from "../services/chain.js";
 import { uploadSkillManifest } from "../services/storage.js";
 import { invalidatePrefix, cacheKey } from "../services/cache.js";
 import { logger } from "../lib/logger.js";
+import { isAdminWallet } from "../lib/admin-auth.js";
 
+// Used for routes that invoke on-chain txs signed by the deployer key —
+// those remain restricted to the platform deployer wallet only.
 const PLATFORM_OWNER = process.env.DEPLOYER_ADDRESS?.toLowerCase();
-// Oracle owner — may also access content-management admin routes (tag manager).
-// Set ORACLE_OWNER_ADDRESS in env to match the wallet that owns the Oracle contract.
-const ORACLE_OWNER = process.env.ORACLE_OWNER_ADDRESS?.toLowerCase();
-
-/** True when the wallet is the platform deployer OR the Oracle owner. */
-function isAdminWallet(walletAddress: string | undefined): boolean {
-  if (!walletAddress) return false;
-  const w = walletAddress.toLowerCase();
-  return (!!PLATFORM_OWNER && w === PLATFORM_OWNER) || (!!ORACLE_OWNER && w === ORACLE_OWNER);
-}
 
 const router = Router();
 
@@ -239,8 +232,8 @@ router.get(
   "/admin/skills",
   authMiddleware("admin:list-skills"),
   async (req, res) => {
-    if (!PLATFORM_OWNER || req.walletAddress?.toLowerCase() !== PLATFORM_OWNER) {
-      apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+    if (!await isAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
       return;
     }
 
@@ -259,8 +252,8 @@ router.get(
   "/admin/tags",
   authMiddleware("admin:list-tags"),
   async (req, res) => {
-    if (!isAdminWallet(req.walletAddress)) {
-      apiError(res, ErrorCode.FORBIDDEN, "Platform owner or Oracle owner access required");
+    if (!await isAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
       return;
     }
 
@@ -307,8 +300,8 @@ router.post(
   "/admin/tags/merge",
   authMiddleware("admin:tag-merge"),
   async (req, res) => {
-    if (!isAdminWallet(req.walletAddress)) {
-      apiError(res, ErrorCode.FORBIDDEN, "Platform owner or Oracle owner access required");
+    if (!await isAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
       return;
     }
 

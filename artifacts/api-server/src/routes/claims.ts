@@ -7,19 +7,7 @@ import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { getSkillOnChain } from "../services/chain.js";
 import { logger } from "../lib/logger.js";
-
-const PLATFORM_OWNER = process.env.DEPLOYER_ADDRESS?.toLowerCase();
-// Oracle owner wallet — optional secondary admin address sourced purely from env.
-// Set ORACLE_OWNER_ADDRESS to the wallet that owns the Oracle contract so that
-// wallet can also fetch and approve claims via the admin panel.
-const ORACLE_OWNER = process.env.ORACLE_OWNER_ADDRESS?.toLowerCase();
-
-/** Returns true if the wallet is an authorised admin (deployer OR Oracle owner). */
-function isAdminWallet(walletAddress: string | undefined): boolean {
-  if (!walletAddress) return false;
-  const w = walletAddress.toLowerCase();
-  return (!!PLATFORM_OWNER && w === PLATFORM_OWNER) || (!!ORACLE_OWNER && w === ORACLE_OWNER);
-}
+import { isAdminWallet } from "../lib/admin-auth.js";
 
 const router = Router();
 
@@ -168,8 +156,8 @@ router.get("/claims/mine", async (req, res) => {
 // Returning both statuses ensures the admin sees approved claims that still need
 // an Oracle write even after a page refresh — they are not "lost" between sessions.
 router.get("/claims/pending", authMiddleware("admin:list-claims"), async (req, res) => {
-  if (!isAdminWallet(req.walletAddress)) {
-    apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+  if (!await isAdminWallet(req.walletAddress)) {
+    apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
     return;
   }
 
@@ -189,8 +177,8 @@ router.get("/claims/pending", authMiddleware("admin:list-claims"), async (req, r
 //   approved → rejected  (e.g. if oracle update hasn't happened yet)
 //   completed is immutable — the token has already transferred on-chain.
 router.patch("/claims/:id", authMiddleware("admin:update-claim"), async (req, res) => {
-  if (!isAdminWallet(req.walletAddress)) {
-    apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+  if (!await isAdminWallet(req.walletAddress)) {
+    apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
     return;
   }
 
