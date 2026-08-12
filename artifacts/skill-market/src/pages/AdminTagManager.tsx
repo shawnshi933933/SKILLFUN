@@ -145,7 +145,7 @@ export default function AdminTagManager() {
           <Tag className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-40" />
           <h1 className="text-2xl font-semibold mb-2">Tag Manager</h1>
           <p className="text-muted-foreground mb-8">
-            Connect the platform deployer wallet to manage tags.
+            Connect the Oracle owner or an operator wallet to manage tags.
           </p>
           <div className="flex justify-center">
             <ConnectButton />
@@ -199,7 +199,7 @@ export default function AdminTagManager() {
               <p className="text-sm font-medium text-red-400">Error loading tags</p>
               <p className="text-sm text-muted-foreground mt-0.5">{loadError}</p>
               <p className="text-xs text-muted-foreground mt-1">
-                Make sure your wallet is the platform deployer address.
+                Connect the Oracle owner or an operator wallet to access this page.
               </p>
             </div>
           </div>

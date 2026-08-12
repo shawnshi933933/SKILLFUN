@@ -13,12 +13,14 @@ import Navbar from "@/components/Navbar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
+import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt, usePublicClient } from "wagmi";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { SkillFunOracle_ABI } from "@workspace/abi";
+import { parseAbiItem } from "viem";
 import {
   Shield, Loader2, CheckCircle2, XCircle, Clock, RefreshCw,
   ChevronDown, ChevronUp, AlertTriangle, Zap, Terminal, ArrowRight, Tag,
+  Users, UserPlus, X,
 } from "lucide-react";
 import { Link } from "wouter";
 import { useEip712Sign } from "@/hooks/use-eip712";
@@ -137,6 +139,236 @@ function SetSkillNFTPanel({ isOwner }: { isOwner: boolean }) {
           <p className="text-xs text-amber-400">Connect the Oracle owner wallet to enable</p>
         )}
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// ManageOperatorsPanel — Oracle owner can add/remove operators on-chain
+// ---------------------------------------------------------------------------
+
+function ManageOperatorsPanel({ isOwner }: { isOwner: boolean }) {
+  const { toast } = useToast();
+  const publicClient = usePublicClient();
+  const [operators, setOperators] = useState<string[]>([]);
+  const [loadingOps, setLoadingOps] = useState(false);
+  const [newAddr, setNewAddr] = useState("");
+  const [busyAddr, setBusyAddr] = useState<string | null>(null);
+
+  const fetchOperators = useCallback(async () => {
+    if (!publicClient) return;
+    setLoadingOps(true);
+    try {
+      const [addedLogs, removedLogs] = await Promise.all([
+        publicClient.getLogs({
+          address: ORACLE_ADDRESS,
+          event: parseAbiItem("event OperatorAdded(address indexed operator)"),
+          fromBlock: 0n,
+          toBlock: "latest",
+        }),
+        publicClient.getLogs({
+          address: ORACLE_ADDRESS,
+          event: parseAbiItem("event OperatorRemoved(address indexed operator)"),
+          fromBlock: 0n,
+          toBlock: "latest",
+        }),
+      ]);
+
+      // Interleave by block + logIndex to get the final active set
+      const allEvents = [
+        ...addedLogs.map(l => ({
+          type: "add" as const,
+          blockNumber: l.blockNumber ?? 0n,
+          logIndex: l.logIndex ?? 0,
+          addr: (l.args.operator as string).toLowerCase(),
+        })),
+        ...removedLogs.map(l => ({
+          type: "remove" as const,
+          blockNumber: l.blockNumber ?? 0n,
+          logIndex: l.logIndex ?? 0,
+          addr: (l.args.operator as string).toLowerCase(),
+        })),
+      ].sort((a, b) =>
+        a.blockNumber !== b.blockNumber
+          ? a.blockNumber < b.blockNumber ? -1 : 1
+          : a.logIndex - b.logIndex
+      );
+
+      const state = new Map<string, boolean>();
+      for (const evt of allEvents) state.set(evt.addr, evt.type === "add");
+      setOperators(
+        Array.from(state.entries()).filter(([, active]) => active).map(([addr]) => addr)
+      );
+    } catch (err) {
+      toast({
+        title: "Failed to load operators",
+        description: (err as Error).message.slice(0, 120),
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingOps(false);
+    }
+  }, [publicClient, toast]);
+
+  useEffect(() => {
+    if (isOwner) fetchOperators();
+  }, [isOwner, fetchOperators]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Add operator ────────────────────────────────────────────────────────────
+  const {
+    writeContract: writeAdd, data: addTxHash,
+    isPending: isAddSigning, error: addError, reset: resetAdd,
+  } = useWriteContract();
+  const { isLoading: addConfirming, isSuccess: addConfirmed } =
+    useWaitForTransactionReceipt({ hash: addTxHash });
+
+  useEffect(() => {
+    if (addError) {
+      toast({ title: "addOperator failed", description: (addError as Error).message.slice(0, 160), variant: "destructive" });
+      resetAdd();
+    }
+  }, [addError]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (addConfirmed) {
+      toast({ title: "Operator added", description: `${newAddr.slice(0, 10)}… is now an operator` });
+      setNewAddr("");
+      resetAdd();
+      fetchOperators();
+    }
+  }, [addConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Remove operator ─────────────────────────────────────────────────────────
+  const {
+    writeContract: writeRemove, data: removeTxHash,
+    isPending: isRemoveSigning, error: removeError, reset: resetRemove,
+  } = useWriteContract();
+  const { isLoading: removeConfirming, isSuccess: removeConfirmed } =
+    useWaitForTransactionReceipt({ hash: removeTxHash });
+
+  useEffect(() => {
+    if (removeError) {
+      toast({ title: "removeOperator failed", description: (removeError as Error).message.slice(0, 160), variant: "destructive" });
+      setBusyAddr(null);
+      resetRemove();
+    }
+  }, [removeError]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (removeConfirmed) {
+      toast({ title: "Operator removed" });
+      setBusyAddr(null);
+      resetRemove();
+      fetchOperators();
+    }
+  }, [removeConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!isOwner) return null;
+
+  const isValidNewAddr = /^0x[0-9a-fA-F]{40}$/.test(newAddr);
+  const alreadyOperator = isValidNewAddr && operators.includes(newAddr.toLowerCase());
+  const addBusy = isAddSigning || addConfirming;
+  const removeBusy = isRemoveSigning || removeConfirming;
+
+  return (
+    <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-5 mb-8">
+      {/* Header */}
+      <div className="flex items-center gap-2 mb-4">
+        <Users className="w-4 h-4 text-purple-400" />
+        <span className="text-sm font-semibold text-purple-300">Oracle Operators</span>
+        {loadingOps
+          ? <Loader2 className="w-3.5 h-3.5 animate-spin text-muted-foreground ml-auto" />
+          : (
+            <button
+              onClick={fetchOperators}
+              className="ml-auto text-muted-foreground hover:text-foreground transition-colors"
+              title="Refresh operator list"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+          )
+        }
+      </div>
+
+      {/* Current operator list */}
+      {operators.length === 0 ? (
+        <p className="text-xs text-muted-foreground mb-4 italic">No operators added yet.</p>
+      ) : (
+        <div className="space-y-1.5 mb-4">
+          {operators.map(addr => {
+            const isThisBusy = busyAddr === addr && removeBusy;
+            return (
+              <div
+                key={addr}
+                className="flex items-center gap-2 rounded-lg bg-muted/20 border border-border px-3 py-2"
+              >
+                <span className="flex-1 font-mono text-xs text-foreground/70 truncate">{addr}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2.5 text-xs border-red-500/30 text-red-400 hover:bg-red-500/10 hover:border-red-500/50 shrink-0"
+                  disabled={isThisBusy || removeBusy}
+                  onClick={() => {
+                    setBusyAddr(addr);
+                    writeRemove({
+                      address: ORACLE_ADDRESS,
+                      abi: SkillFunOracle_ABI as readonly object[],
+                      functionName: "removeOperator",
+                      args: [addr as `0x${string}`],
+                    });
+                  }}
+                >
+                  {isThisBusy
+                    ? <Loader2 className="w-3 h-3 animate-spin" />
+                    : <X className="w-3 h-3 mr-1" />
+                  }
+                  {isThisBusy
+                    ? (isRemoveSigning ? "Confirm…" : "Removing…")
+                    : "Remove"
+                  }
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Add operator form */}
+      <div className="flex items-center gap-2">
+        <input
+          type="text"
+          value={newAddr}
+          onChange={e => setNewAddr(e.target.value.trim())}
+          placeholder="0x… wallet address to add"
+          className="flex-1 min-w-0 rounded-lg border border-purple-500/30 bg-background px-3 py-2 text-xs font-mono text-purple-300 placeholder:text-purple-500/40 outline-none focus:border-purple-500/60 transition-colors"
+        />
+        <Button
+          size="sm"
+          className="bg-purple-600 hover:bg-purple-500 text-white shrink-0"
+          disabled={!isValidNewAddr || alreadyOperator || addBusy}
+          onClick={() =>
+            writeAdd({
+              address: ORACLE_ADDRESS,
+              abi: SkillFunOracle_ABI as readonly object[],
+              functionName: "addOperator",
+              args: [newAddr as `0x${string}`],
+            })
+          }
+        >
+          {addBusy
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
+            : <UserPlus className="w-3.5 h-3.5 mr-1.5" />
+          }
+          {isAddSigning ? "Confirm…" : addConfirming ? "Adding…" : "Add operator"}
+        </Button>
+      </div>
+      {newAddr && !isValidNewAddr && (
+        <p className="text-xs text-red-400 mt-1.5">Invalid address format</p>
+      )}
+      {alreadyOperator && (
+        <p className="text-xs text-amber-400 mt-1.5">This address is already an operator</p>
+      )}
     </div>
   );
 }
@@ -494,7 +726,7 @@ export default function AdminClaims() {
           <Shield className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h1 className="text-2xl font-semibold mb-2">Admin Access Required</h1>
           <p className="text-muted-foreground mb-8">
-            Connect the platform deployer wallet to review Skill claims.
+            Connect the Oracle owner or an operator wallet to review Skill claims.
           </p>
           <div className="flex justify-center">
             <ConnectButton />
@@ -557,8 +789,11 @@ export default function AdminClaims() {
           </Button>
         </div>
 
-        {/* Contract migration panel — always shown when connected */}
+        {/* Contract migration panel — Oracle owner only */}
         <SetSkillNFTPanel isOwner={isOwner} />
+
+        {/* Operator management panel — Oracle owner only */}
+        <ManageOperatorsPanel isOwner={isOwner} />
 
         {/* Error */}
         {error && (
@@ -568,7 +803,7 @@ export default function AdminClaims() {
               <p className="text-sm font-medium text-red-400">Error loading claims</p>
               <p className="text-sm text-muted-foreground mt-0.5">{error}</p>
               <p className="text-xs text-muted-foreground mt-1">
-                Make sure your wallet is the platform deployer address.
+                Connect the Oracle owner or an operator wallet to access this page.
               </p>
             </div>
           </div>
