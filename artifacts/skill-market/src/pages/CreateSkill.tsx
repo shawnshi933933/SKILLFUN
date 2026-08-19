@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
 import Navbar from "@/components/Navbar";
 import { Button } from "@/components/ui/button";
@@ -84,9 +84,15 @@ interface FormState {
   data:     FormData;
   /** Fields whose current value was written by AI (cleared on manual edit). */
   aiFields: Set<string>;
+  /** Basic fields auto-prefilled from the current repository (cleared on repo change). */
+  sourceFields: Set<string>;
 }
 
-const INITIAL_FS: FormState = { data: INITIAL_FORM, aiFields: new Set() };
+const INITIAL_FS: FormState = {
+  data: INITIAL_FORM,
+  aiFields: new Set(),
+  sourceFields: new Set(),
+};
 
 export default function CreateSkill() {
   const { toast } = useToast();
@@ -99,6 +105,7 @@ export default function CreateSkill() {
   const [fs, setFs]       = useState<FormState>(INITIAL_FS);
   const [gh, setGh]       = useState<GitHubState>(INITIAL_GH);
   const [duplicate, setDuplicate] = useState<DbSkill | null>(null);
+  const activeRepoRequest = useRef<string | null>(null);
 
   // ── Restore draft after GitHub OAuth redirect ──────────────────────────────
   useEffect(() => {
@@ -106,7 +113,13 @@ export default function CreateSkill() {
     if (!raw) return;
     try {
       const saved = JSON.parse(raw);
-      if (saved.fs)   setFs({ data: saved.fs.data, aiFields: new Set(saved.fs.aiFields ?? []) });
+      if (saved.fs) {
+        setFs({
+          data: saved.fs.data,
+          aiFields: new Set(saved.fs.aiFields ?? []),
+          sourceFields: new Set(saved.fs.sourceFields ?? []),
+        });
+      }
       if (saved.step != null) setStep(saved.step);
       if (saved.gh)   setGh(saved.gh);   // restore fetched skill.md content
     } catch { /* corrupt, ignore */ }
@@ -116,7 +129,11 @@ export default function CreateSkill() {
   // Save current draft to sessionStorage then navigate (survives OAuth redirect)
   const saveAndGo = (href: string) => {
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-      fs:   { data: fs.data, aiFields: [...fs.aiFields] },
+      fs:   {
+        data: fs.data,
+        aiFields: [...fs.aiFields],
+        sourceFields: [...fs.sourceFields],
+      },
       step,
       gh,   // preserve fetched skill.md / skillfun.json content
     }));
@@ -144,7 +161,15 @@ export default function CreateSkill() {
         ? (new Set(s.aiFields) as Set<string>)
         : s.aiFields;
       if (s.aiFields.has(key)) (newAiFields as Set<string>).delete(key);
-      return { data: { ...s.data, [key]: val }, aiFields: newAiFields };
+      const newSourceFields = s.sourceFields.has(key)
+        ? new Set(s.sourceFields)
+        : s.sourceFields;
+      if (s.sourceFields.has(key)) newSourceFields.delete(key);
+      return {
+        data: { ...s.data, [key]: val },
+        aiFields: newAiFields,
+        sourceFields: newSourceFields,
+      };
     });
   };
 
@@ -164,6 +189,7 @@ export default function CreateSkill() {
     if (gh.status === "loading") return;
     if (gh.status === "found" && gh.fetchedForRepo === repo) return;
 
+    activeRepoRequest.current = repo;
     setGh({ ...INITIAL_GH, status: "loading", fetchedForRepo: null });
     setDuplicate(null);
 
@@ -173,6 +199,7 @@ export default function CreateSkill() {
         githubApi.fetchSkillManifest(repo),
         skillsApi.list({ repo }).catch(() => ({ skills: [] as DbSkill[] })),
       ]);
+      if (activeRepoRequest.current !== repo) return;
 
       // If this repo is already registered, surface the existing skill immediately
       const existing = dupCheck.skills[0] ?? null;
@@ -194,19 +221,29 @@ export default function CreateSkill() {
       // NOTE: capabilities and tags are AI-only — not prefilled from manifest
       const p = result.parsed;
       const slugName = repo.split("/").pop()!.replace(/[-_]/g, " ").trim();
-      setFs((s) => ({
-        ...s,
-        data: {
-          ...s.data,
-          name:         s.data.name        || p.name         || slugName,
-          description:  s.data.description || p.description  || "",
-          basePrice:    s.data.basePrice !== "0.01" ? s.data.basePrice
-                          : (p.basePrice != null ? String(p.basePrice) : "0.01"),
-          // capabilities and tags intentionally omitted — filled by AI only
-        },
-      }));
+      setFs((s) => {
+        const data = { ...s.data };
+        const sourceFields = new Set(s.sourceFields);
+        const name = p.name || slugName;
+
+        if (!data.name && name) {
+          data.name = name;
+          sourceFields.add("name");
+        }
+        if (!data.description && p.description) {
+          data.description = p.description;
+          sourceFields.add("description");
+        }
+        if (data.basePrice === "0.01" && p.basePrice != null) {
+          data.basePrice = String(p.basePrice);
+          sourceFields.add("basePrice");
+        }
+
+        return { ...s, data, sourceFields };
+      });
 
     } catch (err) {
+      if (activeRepoRequest.current !== repo) return;
       console.error("[GitHubFetch] error:", err);
       setGh({ ...INITIAL_GH, status: "error", fetchedForRepo: null, warning: "Could not reach GitHub. Fill in the form manually." });
       if (!fs.data.name && raw) {
@@ -491,11 +528,23 @@ export default function CreateSkill() {
                     value={form.repoUrl}
                     onChange={(e) => {
                       const v = e.target.value.replace(/^https?:\/\/(github\.com\/)?/, "");
-                      update("repoUrl", v);
+                      activeRepoRequest.current = null;
+                      setFs((s) => {
+                        const data = { ...s.data, repoUrl: v };
+                        for (const key of s.sourceFields) {
+                          if (key === "name" || key === "description" || key === "basePrice") {
+                            data[key] = key === "basePrice" ? "0.01" : "";
+                          }
+                        }
+                        return {
+                          data,
+                          aiFields: new Set<string>(),
+                          sourceFields: new Set<string>(),
+                        };
+                      });
                       setGh(INITIAL_GH);
                       setDuplicate(null);
                       setAiStatus("idle");
-                      setFs((s) => ({ ...s, aiFields: new Set() }));
                     }}
                     onBlur={handleRepoUrlBlur}
                   />
