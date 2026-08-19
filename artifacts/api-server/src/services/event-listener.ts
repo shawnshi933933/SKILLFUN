@@ -1,15 +1,10 @@
 /**
- * On-chain event listener for SkillNFT v4 events.
+ * Durable on-chain event listener for SkillNFT V3.
  *
- * Uses block-range polling (every 30s) rather than WebSocket subscriptions
- * since the 0G RPC doesn't guarantee stable WebSocket connections.
- *
- * Watched events:
- *   Authorization(from, to, tokenId) → upsert curator_authorizations
- *   AuthorizationsPurged(tokenId)    → mark all curator_authorizations revoked; clear content cache
- *   DataHashUpdated(tokenId, ...)    → clear content cache; update rootHash + bump contentVersion
+ * Existing curator/content-cache projections and the Mint leaderboard use
+ * separate finalized block cursors so historical Mint backfill never replays
+ * old content-version updates.
  */
-
 import { createPublicClient, http, parseAbi } from "viem";
 import { db } from "@workspace/db";
 import {
@@ -17,192 +12,330 @@ import {
   skillContentCacheTable,
   skillsTable,
 } from "@workspace/db";
-import { eq, isNull } from "drizzle-orm";
-import { ZEROG_MAINNET, SkillNFTV3_ABI, getAddresses } from "@workspace/abi";
+import { eq } from "drizzle-orm";
+import { ZEROG_MAINNET, getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
 import { nanoid } from "nanoid";
+import {
+  getIndexerCheckpoint,
+  indexSkillRegisteredEvent,
+  reconcileExistingMarketMints,
+  saveIndexerCheckpoint,
+} from "./mint-index.js";
 
 const CHAIN_ID = 16661;
 const SKILL_NFT_ADDRESS = getAddresses(CHAIN_ID).SkillNFT as `0x${string}`;
-const POLL_INTERVAL_MS  = 30_000;
-const BLOCK_CHUNK       = 2000n; // max blocks per getLogs call
+const POLL_INTERVAL_MS = 30_000;
+const BLOCK_CHUNK = 2_000n;
+const CONFIRMATION_BLOCKS = BigInt(process.env.EVENT_CONFIRMATION_BLOCKS ?? "12");
+// Safely predates the first known SkillRegistered event on this V3 proxy.
+const DEFAULT_START_BLOCK = BigInt(process.env.SKILL_NFT_START_BLOCK ?? "41300000");
+const PROJECTION_STREAM_ID = `${CHAIN_ID}:${SKILL_NFT_ADDRESS.toLowerCase()}:projections-v1`;
+const MINT_STREAM_ID = `${CHAIN_ID}:${SKILL_NFT_ADDRESS.toLowerCase()}:mints-v1`;
 
 const client = createPublicClient({
   chain: ZEROG_MAINNET,
   transport: http(process.env.ZEROG_RPC_URL ?? "https://evmrpc.0g.ai"),
 });
 
-// Typed event ABI fragments
 const EVENTS_ABI = parseAbi([
   "event Authorization(address indexed _from, address indexed _to, uint256 indexed _tokenId)",
   "event AuthorizationsPurged(uint256 indexed tokenId)",
   "event DataHashUpdated(uint256 indexed tokenId, bytes32 oldHash, bytes32 newHash)",
+  "event SkillRegistered(uint256 indexed tokenId, string repoUrl, string skillURI, bytes32 rootHash)",
 ]);
 
-const AUTH_EVENT         = EVENTS_ABI[0];
-const AUTH_PURGED_EVENT  = EVENTS_ABI[1];
+const AUTH_EVENT = EVENTS_ABI[0];
+const AUTH_PURGED_EVENT = EVENTS_ABI[1];
 const DATA_UPDATED_EVENT = EVENTS_ABI[2];
+const SKILL_REGISTERED_EVENT = EVENTS_ABI[3];
 
-let lastProcessedBlock: bigint | null = null;
+let lastProjectionBlock: bigint | null = null;
+let lastMintBlock: bigint | null = null;
 let running = false;
+let projectionPolling = false;
+let mintPolling = false;
+let reconciling = false;
+let interval: ReturnType<typeof setInterval> | null = null;
 
-// ---------------------------------------------------------------------------
-// Polling loop
-// ---------------------------------------------------------------------------
+async function processRange(
+  fromBlock: bigint,
+  toBlock: bigint,
+  options: { projections: boolean; mints: boolean },
+): Promise<void> {
+  const [authLogs, purgedLogs, dataLogs, mintLogs] = await Promise.all([
+    options.projections
+      ? client.getLogs({ address: SKILL_NFT_ADDRESS, event: AUTH_EVENT, fromBlock, toBlock })
+      : Promise.resolve([]),
+    options.projections
+      ? client.getLogs({ address: SKILL_NFT_ADDRESS, event: AUTH_PURGED_EVENT, fromBlock, toBlock })
+      : Promise.resolve([]),
+    options.projections
+      ? client.getLogs({ address: SKILL_NFT_ADDRESS, event: DATA_UPDATED_EVENT, fromBlock, toBlock })
+      : Promise.resolve([]),
+    options.mints
+      ? client.getLogs({ address: SKILL_NFT_ADDRESS, event: SKILL_REGISTERED_EVENT, fromBlock, toBlock })
+      : Promise.resolve([]),
+  ]);
 
-async function processRange(fromBlock: bigint, toBlock: bigint): Promise<void> {
-  try {
-    const [authLogs, purgedLogs, dataLogs] = await Promise.all([
-      client.getLogs({ address: SKILL_NFT_ADDRESS, event: AUTH_EVENT,         fromBlock, toBlock }),
-      client.getLogs({ address: SKILL_NFT_ADDRESS, event: AUTH_PURGED_EVENT,  fromBlock, toBlock }),
-      client.getLogs({ address: SKILL_NFT_ADDRESS, event: DATA_UPDATED_EVENT, fromBlock, toBlock }),
-    ]);
+  for (const log of authLogs) {
+    const curatorWallet = log.args._to?.toLowerCase();
+    const tokenIdBig = log.args._tokenId;
+    if (!curatorWallet || tokenIdBig == null) continue;
+    const tokenId = Number(tokenIdBig);
+    const authEpoch = 0;
 
-    // ── Authorization(from, to, tokenId) ──────────────────────────────────
-    for (const log of authLogs) {
-      const curatorWallet = (log.args._to as string | undefined)?.toLowerCase();
-      const tokenIdBig    = log.args._tokenId as bigint | undefined;
-      if (!curatorWallet || tokenIdBig == null) continue;
-      const tokenId = Number(tokenIdBig);
+    await db.insert(curatorAuthorizationsTable)
+      .values({
+        id: `ca_${nanoid(20)}`,
+        tokenId,
+        curatorWallet,
+        authEpoch,
+        revokedAt: null,
+      })
+      .onConflictDoUpdate({
+        target: [curatorAuthorizationsTable.tokenId, curatorAuthorizationsTable.curatorWallet],
+        set: { authEpoch, revokedAt: null, authorizedAt: new Date() },
+      });
+    logger.info({ tokenId, curatorWallet, authEpoch }, "event-listener: Authorization upserted");
+  }
 
-      // authEpoch is not present in the current contract (v6+); default to 0.
-      const authEpoch = 0;
+  for (const log of purgedLogs) {
+    const tokenIdBig = log.args.tokenId;
+    if (tokenIdBig == null) continue;
+    const tokenId = Number(tokenIdBig);
 
-      await db.insert(curatorAuthorizationsTable)
-        .values({
-          id:           `ca_${nanoid(20)}`,
-          tokenId,
-          curatorWallet,
-          authEpoch,
-          revokedAt: null,
+    await db.update(curatorAuthorizationsTable)
+      .set({ revokedAt: new Date() })
+      .where(eq(curatorAuthorizationsTable.tokenId, tokenId));
+    await db.delete(skillContentCacheTable)
+      .where(eq(skillContentCacheTable.tokenId, tokenId));
+    logger.info({ tokenId }, "event-listener: AuthorizationsPurged — cache cleared, auths revoked");
+  }
+
+  for (const log of dataLogs) {
+    const tokenIdBig = log.args.tokenId;
+    const newHash = log.args.newHash;
+    if (tokenIdBig == null) continue;
+    const tokenId = Number(tokenIdBig);
+
+    await db.delete(skillContentCacheTable)
+      .where(eq(skillContentCacheTable.tokenId, tokenId));
+
+    let mintStatus: string | null = null;
+    if (newHash) {
+      const [existing] = await db
+        .select({
+          contentVersion: skillsTable.contentVersion,
+          mintStatus: skillsTable.mintStatus,
         })
-        .onConflictDoUpdate({
-          target: [curatorAuthorizationsTable.tokenId, curatorAuthorizationsTable.curatorWallet],
-          set: { authEpoch, revokedAt: null, authorizedAt: new Date() },
-        });
+        .from(skillsTable)
+        .where(eq(skillsTable.tokenId, tokenId))
+        .limit(1);
 
-      logger.info({ tokenId, curatorWallet, authEpoch }, "event-listener: Authorization upserted");
+      if (existing) {
+        mintStatus = existing.mintStatus;
+        await db.update(skillsTable)
+          .set({
+            rootHash: newHash,
+            contentVersion: existing.contentVersion + 1,
+            updatedAt: new Date(),
+          })
+          .where(eq(skillsTable.tokenId, tokenId));
+      }
     }
 
-    // ── AuthorizationsPurged(tokenId) ──────────────────────────────────────
-    for (const log of purgedLogs) {
-      const tokenIdBig = log.args.tokenId as bigint | undefined;
-      if (tokenIdBig == null) continue;
-      const tokenId = Number(tokenIdBig);
-
-      // Mark all curator_authorizations for this tokenId as revoked
-      await db.update(curatorAuthorizationsTable)
-        .set({ revokedAt: new Date() })
+    let curatorsMarked = 0;
+    if (mintStatus !== "minted") {
+      const { rowCount } = await db
+        .update(curatorAuthorizationsTable)
+        .set({ authEpoch: -1 })
         .where(eq(curatorAuthorizationsTable.tokenId, tokenId));
-
-      // Clear content cache
-      await db.delete(skillContentCacheTable)
-        .where(eq(skillContentCacheTable.tokenId, tokenId));
-
-      logger.info({ tokenId }, "event-listener: AuthorizationsPurged — cache cleared, auths revoked");
+      curatorsMarked = rowCount ?? 0;
     }
 
-    // ── DataHashUpdated(tokenId, oldHash, newHash) ─────────────────────────
-    for (const log of dataLogs) {
-      const tokenIdBig = log.args.tokenId as bigint | undefined;
-      const newHash    = log.args.newHash  as `0x${string}` | undefined;
-      if (tokenIdBig == null) continue;
-      const tokenId = Number(tokenIdBig);
+    logger.info(
+      {
+        tokenId,
+        newHash,
+        mintStatus,
+        curatorsMarked,
+        skippedReason: mintStatus === "minted"
+          ? "unclaimed — prepare-sync handles re-auth"
+          : undefined,
+      },
+      "event-listener: DataHashUpdated — cache cleared",
+    );
+  }
 
-      // Clear content cache
-      await db.delete(skillContentCacheTable)
-        .where(eq(skillContentCacheTable.tokenId, tokenId));
+  const blockTimestamps = new Map<bigint, Date>();
+  for (const log of mintLogs) {
+    const tokenIdBig = log.args.tokenId;
+    if (tokenIdBig == null) continue;
 
-      // Update rootHash + bump contentVersion; also read mintStatus so we know
-      // whether to flag curators for re-auth (see below).
-      let mintStatus: string | null = null;
-      if (newHash) {
-        const [existing] = await db
-          .select({ contentVersion: skillsTable.contentVersion, mintStatus: skillsTable.mintStatus })
-          .from(skillsTable)
-          .where(eq(skillsTable.tokenId, tokenId))
-          .limit(1);
-
-        if (existing) {
-          mintStatus = existing.mintStatus;
-          await db.update(skillsTable)
-            .set({ rootHash: newHash, contentVersion: existing.contentVersion + 1, updatedAt: new Date() })
-            .where(eq(skillsTable.tokenId, tokenId));
-        }
-      }
-
-      // ── curator re-auth flagging ────────────────────────────────────────────
-      // DataHashUpdated fires for two different callers:
-      //   • authorizedUpdateDataHash  (curator-initiated, only valid for unclaimed skills)
-      //   • updateDataHash            (creator/owner-initiated, only valid for claimed skills)
-      //
-      // For UNCLAIMED skills: the update always goes through prepare-sync, which
-      // already marks OTHER curators with authEpoch = -1 while excluding the
-      // syncing curator. Repeating it here would wrongly re-flag the syncing
-      // curator, so we skip the update entirely for unclaimed skills.
-      //
-      // For CLAIMED skills: the creator pushed new content — all curators must
-      // re-review, so we apply the authEpoch = -1 update as before.
-      let curatorsMarked = 0;
-      if (mintStatus !== "minted") {
-        // claimed (or unknown) — flag all curators for re-auth
-        const { rowCount } = await db
-          .update(curatorAuthorizationsTable)
-          .set({ authEpoch: -1 })
-          .where(
-            eq(curatorAuthorizationsTable.tokenId, tokenId)
-            // isNull check omitted intentionally: re-flag even curators whose
-            // revokedAt was set by a prior AuthorizationsPurged so they see new content.
-          );
-        curatorsMarked = rowCount ?? 0;
-      }
-
-      logger.info(
-        { tokenId, newHash, mintStatus, curatorsMarked,
-          skippedReason: mintStatus === "minted" ? "unclaimed — prepare-sync handles re-auth" : undefined },
-        "event-listener: DataHashUpdated — cache cleared",
-      );
+    let mintedAt = blockTimestamps.get(log.blockNumber);
+    if (!mintedAt) {
+      const block = await client.getBlock({ blockNumber: log.blockNumber });
+      mintedAt = new Date(Number(block.timestamp) * 1_000);
+      blockTimestamps.set(log.blockNumber, mintedAt);
     }
 
-    const total = authLogs.length + purgedLogs.length + dataLogs.length;
-    if (total > 0) {
-      logger.info({ fromBlock: fromBlock.toString(), toBlock: toBlock.toString(), auth: authLogs.length, purged: purgedLogs.length, data: dataLogs.length }, "event-listener: processed");
-    }
-  } catch (err) {
-    logger.warn({ err, fromBlock: fromBlock.toString(), toBlock: toBlock.toString() }, "event-listener: getLogs failed");
+    await indexSkillRegisteredEvent({
+      tokenId: Number(tokenIdBig),
+      txHash: log.transactionHash,
+      blockNumber: log.blockNumber,
+      blockHash: log.blockHash,
+      logIndex: log.logIndex,
+      mintedAt,
+      rootHash: log.args.rootHash,
+      skillUri: log.args.skillURI,
+    });
+  }
+
+  const total = authLogs.length + purgedLogs.length + dataLogs.length + mintLogs.length;
+  if (total > 0) {
+    logger.info(
+      {
+        fromBlock: fromBlock.toString(),
+        toBlock: toBlock.toString(),
+        auth: authLogs.length,
+        purged: purgedLogs.length,
+        data: dataLogs.length,
+        mints: mintLogs.length,
+      },
+      "event-listener: processed",
+    );
   }
 }
 
-async function pollOnce(): Promise<void> {
+async function pollProjectionEvents(): Promise<void> {
+  if (!running || projectionPolling) return;
+  projectionPolling = true;
   try {
     const currentBlock = await client.getBlockNumber();
+    const safeBlock = currentBlock > CONFIRMATION_BLOCKS
+      ? currentBlock - CONFIRMATION_BLOCKS
+      : 0n;
 
-    if (lastProcessedBlock === null) {
-      // On first run, start from recent history (last ~1000 blocks ≈ ~30 min on 0G)
-      lastProcessedBlock = currentBlock > 1000n ? currentBlock - 1000n : 0n;
+    if (lastProjectionBlock === null) {
+      lastProjectionBlock = await getIndexerCheckpoint(PROJECTION_STREAM_ID)
+        ?? (safeBlock > 1_000n ? safeBlock - 1_000n : 0n);
+      logger.info(
+        {
+          stream: "projections",
+          fromBlock: (lastProjectionBlock + 1n).toString(),
+          safeBlock: safeBlock.toString(),
+          confirmationBlocks: CONFIRMATION_BLOCKS.toString(),
+        },
+        "event-listener: durable cursor initialized",
+      );
     }
+    if (safeBlock <= lastProjectionBlock) return;
 
-    if (currentBlock <= lastProcessedBlock) return;
-
-    let from = lastProcessedBlock + 1n;
-    while (from <= currentBlock) {
-      const to = (from + BLOCK_CHUNK - 1n) < currentBlock ? (from + BLOCK_CHUNK - 1n) : currentBlock;
-      await processRange(from, to);
+    let from = lastProjectionBlock + 1n;
+    while (running && from <= safeBlock) {
+      const to = from + BLOCK_CHUNK - 1n < safeBlock
+        ? from + BLOCK_CHUNK - 1n
+        : safeBlock;
+      await processRange(from, to, { projections: true, mints: false });
+      await saveIndexerCheckpoint(PROJECTION_STREAM_ID, to);
+      lastProjectionBlock = to;
       from = to + 1n;
     }
-
-    lastProcessedBlock = currentBlock;
   } catch (err) {
-    logger.warn({ err }, "event-listener: poll error");
+    logger.warn({ err }, "event-listener: projection poll error");
+  } finally {
+    projectionPolling = false;
+  }
+}
+
+async function pollMintEvents(): Promise<void> {
+  if (!running || mintPolling) return;
+  mintPolling = true;
+  try {
+    const currentBlock = await client.getBlockNumber();
+    const safeBlock = currentBlock > CONFIRMATION_BLOCKS
+      ? currentBlock - CONFIRMATION_BLOCKS
+      : 0n;
+
+    if (lastMintBlock === null) {
+      lastMintBlock = await getIndexerCheckpoint(MINT_STREAM_ID)
+        ?? (DEFAULT_START_BLOCK - 1n);
+      logger.info(
+        {
+          stream: "mints",
+          fromBlock: (lastMintBlock + 1n).toString(),
+          safeBlock: safeBlock.toString(),
+          confirmationBlocks: CONFIRMATION_BLOCKS.toString(),
+        },
+        "event-listener: durable cursor initialized",
+      );
+    }
+    if (safeBlock <= lastMintBlock) return;
+
+    let from = lastMintBlock + 1n;
+    while (running && from <= safeBlock) {
+      const to = from + BLOCK_CHUNK - 1n < safeBlock
+        ? from + BLOCK_CHUNK - 1n
+        : safeBlock;
+      await processRange(from, to, { projections: false, mints: true });
+      await saveIndexerCheckpoint(MINT_STREAM_ID, to);
+      lastMintBlock = to;
+      from = to + 1n;
+    }
+  } catch (err) {
+    logger.warn({ err }, "event-listener: Mint poll error");
+  } finally {
+    mintPolling = false;
+  }
+}
+
+async function reconcileMarketMints(): Promise<void> {
+  if (!running || reconciling) return;
+  reconciling = true;
+  try {
+    while (running) {
+      const result = await reconcileExistingMarketMints();
+      if (result.processed > 0) {
+        logger.info(
+          { processed: result.processed },
+          "mint-index: Market reconciliation batch completed",
+        );
+      }
+      if (!result.hasMore) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  } catch (err) {
+    logger.warn({ err }, "mint-index: Market reconciliation failed");
+  } finally {
+    reconciling = false;
   }
 }
 
 export function startEventListener(): void {
   if (running) return;
   running = true;
-  logger.info({ address: SKILL_NFT_ADDRESS, interval: POLL_INTERVAL_MS }, "event-listener: starting");
+  logger.info(
+    { address: SKILL_NFT_ADDRESS, interval: POLL_INTERVAL_MS },
+    "event-listener: starting",
+  );
 
-  void pollOnce();
-  const interval = setInterval(() => { void pollOnce(); }, POLL_INTERVAL_MS);
+  void pollProjectionEvents();
+  void pollMintEvents();
+  void reconcileMarketMints();
+  interval = setInterval(() => {
+    void pollProjectionEvents();
+    void pollMintEvents();
+    void reconcileMarketMints();
+  }, POLL_INTERVAL_MS);
   interval.unref();
+}
+
+export function stopEventListener(): void {
+  running = false;
+  if (interval) {
+    clearInterval(interval);
+    interval = null;
+  }
+  logger.info("event-listener: stopped");
 }

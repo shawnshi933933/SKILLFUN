@@ -7,11 +7,18 @@ import { eq, desc, and, SQL, count, isNull, isNotNull, getTableColumns, sql, inA
 import { generateId } from "../lib/id.js";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware, verifyWalletSignature } from "../middleware/auth.js";
-import { getSkillOnChain, mintSkillOnChain, getOnChainOwner, getOnChainBasePrice } from "../services/chain.js";
+import {
+  getMintEventMetadata,
+  getSkillOnChain,
+  mintSkillOnChain,
+  getOnChainOwner,
+  getOnChainBasePrice,
+} from "../services/chain.js";
 import { uploadSkillManifest, downloadSkillContent, verifyFileOnNode } from "../services/storage.js";
 import { invalidatePrefix, cacheKey } from "../services/cache.js";
 import { getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
+import { indexConfirmedSkillMint } from "../services/mint-index.js";
 
 const SKILL_NFT_ADDRESS = getAddresses(16661).SkillNFT.toLowerCase();
 
@@ -318,7 +325,7 @@ router.post("/skills/prepare-mint", async (req, res) => {
   // Prevents anyone from minting someone else's repo as their own by calling
   // the API directly (bypassing the frontend ownership check).
   if (ownerMode === "mine") {
-    const sessionGithubUser = (req.session as Record<string, unknown>)?.githubUsername as string | undefined;
+    const sessionGithubUser = (req.session as unknown as Record<string, unknown>)?.githubUsername as string | undefined;
     if (!sessionGithubUser) {
       apiError(res, ErrorCode.UNAUTHORIZED,
         "GitHub login required to mint in 'My Repo' mode. Complete GitHub OAuth in the Create flow first.");
@@ -487,6 +494,42 @@ router.patch("/skills/:id/confirm-mint", async (req, res) => {
     return;
   }
 
+  const mintEvent = await getMintEventMetadata(txHash, tokenId).catch(() => null);
+  if (!mintEvent) {
+    apiError(
+      res,
+      ErrorCode.INVALID_INPUT,
+      "Transaction does not contain a confirmed SkillRegistered event for this token",
+    );
+    return;
+  }
+
+  const normalizeHash = (value: string | null | undefined) => (
+    value ? value.toLowerCase().replace(/^0x/, "").padEnd(64, "0") : null
+  );
+  const registrationMatchesSkill =
+    mintEvent.repoUrl === skill.manifestOwner
+    && mintEvent.skillUri === skill.skillUri
+    && normalizeHash(mintEvent.rootHash) === normalizeHash(skill.rootHash);
+  if (!registrationMatchesSkill) {
+    apiError(
+      res,
+      ErrorCode.CONFLICT,
+      "Mint transaction does not match the prepared Skill manifest",
+    );
+    return;
+  }
+
+  const [existingTokenSkill] = await db
+    .select({ skillId: skillsTable.skillId })
+    .from(skillsTable)
+    .where(eq(skillsTable.tokenId, tokenId))
+    .limit(1);
+  if (existingTokenSkill && existingTokenSkill.skillId !== skillId) {
+    apiError(res, ErrorCode.CONFLICT, "Token is already linked to another Skill");
+    return;
+  }
+
   // Read on-chain owner to confirm the tx landed
   const onChainOwner = await getOnChainOwner(tokenId).catch(() => null);
   if (!onChainOwner) {
@@ -526,11 +569,30 @@ router.patch("/skills/:id/confirm-mint", async (req, res) => {
       },
       updatedAt: new Date(),
     })
-    .where(eq(skillsTable.skillId, skillId))
+    .where(and(
+      eq(skillsTable.skillId, skillId),
+      inArray(skillsTable.mintStatus, ["pending", "minting"]),
+      isNull(skillsTable.tokenId),
+    ))
     .returning();
+
+  if (!updated) {
+    apiError(
+      res,
+      ErrorCode.CONFLICT,
+      "Skill was confirmed by another Mint request; refresh before retrying",
+    );
+    return;
+  }
 
   invalidatePrefix(cacheKey(16661, "getSkillOnChain", tokenId));
   logger.info({ skillId, tokenId, txHash, ownerMode, finalOwner }, "confirm-mint: skill minted");
+
+  try {
+    await indexConfirmedSkillMint({ skillId, tokenId, txHash });
+  } catch (err) {
+    logger.warn({ err, skillId, tokenId }, "confirm-mint: deferred Mint index repair to event listener");
+  }
 
   res.json({ skill: updated, onChainOwner });
 });

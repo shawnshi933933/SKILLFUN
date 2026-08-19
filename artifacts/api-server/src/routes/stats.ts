@@ -1,48 +1,55 @@
-/**
- * GET /api/stats
- *
- * Public aggregate stats for the landing page.
- * Cached in-memory for 60 seconds — no auth required.
- */
 import { Router } from "express";
 import { db } from "@workspace/db";
-import { skillsTable, invocationLogsTable, bundlesTable } from "@workspace/db";
-import { and, count, inArray, isNotNull } from "drizzle-orm";
-import { getSkillMinter } from "../services/chain.js";
-import { logger } from "../lib/logger.js";
+import {
+  bundlesTable,
+  invocationLogsTable,
+  mintLeaderboardTotalsTable,
+  skillMintRecordsTable,
+  skillsTable,
+} from "@workspace/db";
+import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 const router = Router();
 
+const LEADERBOARD_TTL_MS = 60_000;
+const DEFAULT_LEADERBOARD_LIMIT = 100;
+const MAX_LEADERBOARD_LIMIT = 500;
+const MAX_CACHED_LEADERBOARD_PAGES = 200;
+
 interface StatsCache {
-  totalSkills:      number;
-  totalBundles:     number;
+  totalSkills: number;
+  totalBundles: number;
   totalInvocations: number;
-  cachedAt:         number;
+  cachedAt: number;
 }
 
-let cache: StatsCache | null = null;
-const CACHE_TTL_MS = 60_000; // 60 s
-
 export interface LeaderboardEntry {
-  rank:      number;
-  wallet:    string;
+  rank: number;
+  wallet: string;
   mintCount: number;
 }
 
 interface LeaderboardResponse {
-  entries:       LeaderboardEntry[];
-  totalMints:    number;
-  totalMinters:  number;
-  unresolved:    number;
-  cachedAt:      number;
+  entries: LeaderboardEntry[];
+  totalMints: number;
+  totalMinters: number;
+  unresolved: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  cachedAt: number;
 }
 
-let leaderboardCache: LeaderboardResponse | null = null;
-let leaderboardRefresh: Promise<LeaderboardResponse> | null = null;
+let statsCache: StatsCache | null = null;
+const leaderboardCache = new Map<string, {
+  payload: LeaderboardResponse;
+  expiresAt: number;
+}>();
+const leaderboardInFlight = new Map<string, Promise<LeaderboardResponse>>();
 
 router.get("/stats", async (_req, res) => {
-  if (cache && Date.now() - cache.cachedAt < CACHE_TTL_MS) {
-    res.json(cache);
+  if (statsCache && Date.now() - statsCache.cachedAt < LEADERBOARD_TTL_MS) {
+    res.json(statsCache);
     return;
   }
 
@@ -53,91 +60,111 @@ router.get("/stats", async (_req, res) => {
     db.select({ total: count() }).from(invocationLogsTable),
   ]);
 
-  cache = {
-    totalSkills:      skills.total,
-    totalBundles:     bundles.total,
+  statsCache = {
+    totalSkills: skills.total,
+    totalBundles: bundles.total,
     totalInvocations: invocations.total,
-    cachedAt:         Date.now(),
-  };
-
-  res.json(cache);
-});
-
-/**
- * GET /api/leaderboard
- *
- * Public Mint leaderboard. Eligibility deliberately matches the Market's
- * public Skill list: only confirmed minted/claimed rows with a token ID.
- * Attribution comes exclusively from SkillNFT.minter(tokenId), which is the
- * same on-chain value shown as "Minted by" on the Skill detail page.
- */
-async function buildLeaderboard(): Promise<LeaderboardResponse> {
-  const eligibleSkills = await db
-    .select({ tokenId: skillsTable.tokenId })
-    .from(skillsTable)
-    .where(and(
-      inArray(skillsTable.mintStatus, ["minted", "claimed"]),
-      isNotNull(skillsTable.tokenId),
-    ));
-
-  const minterResults: PromiseSettledResult<string | null>[] = [];
-  const RPC_CONCURRENCY = 6;
-  for (let index = 0; index < eligibleSkills.length; index += RPC_CONCURRENCY) {
-    const batch = eligibleSkills.slice(index, index + RPC_CONCURRENCY);
-    minterResults.push(...await Promise.allSettled(
-      batch.map(({ tokenId }) => getSkillMinter(tokenId!)),
-    ));
-  }
-
-  const counts = new Map<string, number>();
-  let unresolved = 0;
-
-  for (const result of minterResults) {
-    if (result.status === "rejected") {
-      unresolved++;
-      logger.warn({ err: result.reason }, "leaderboard: failed to resolve minter");
-      continue;
-    }
-    const wallet = result.value?.toLowerCase();
-    if (!wallet) {
-      unresolved++;
-      continue;
-    }
-    counts.set(wallet, (counts.get(wallet) ?? 0) + 1);
-  }
-
-  const ranked = Array.from(counts.entries())
-    .map(([wallet, mintCount]) => ({ wallet, mintCount }))
-    .sort((a, b) => b.mintCount - a.mintCount || a.wallet.localeCompare(b.wallet))
-    .map((entry, index) => ({ rank: index + 1, ...entry }));
-
-  const response = {
-    entries: ranked,
-    totalMints: ranked.reduce((sum, entry) => sum + entry.mintCount, 0),
-    totalMinters: ranked.length,
-    unresolved,
     cachedAt: Date.now(),
   };
-  leaderboardCache = response;
-  return response;
+  res.json(statsCache);
+});
+
+function parsePageParam(value: unknown, fallback: number, min: number, max: number): number {
+  const parsed = typeof value === "string" ? Number.parseInt(value, 10) : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed < min) return fallback;
+  return Math.min(parsed, max);
 }
 
-router.get("/leaderboard", async (_req, res, next) => {
-  if (leaderboardCache && Date.now() - leaderboardCache.cachedAt < CACHE_TTL_MS) {
-    res.json(leaderboardCache);
-    return;
-  }
+async function buildLeaderboard(limit: number, offset: number): Promise<LeaderboardResponse> {
+  const [[summary], entries, [unresolved]] = await Promise.all([
+    db
+      .select({
+        totalMints: sql<number>`coalesce(sum(${mintLeaderboardTotalsTable.mintCount}), 0)::int`,
+        totalMinters: sql<number>`count(*)::int`,
+      })
+      .from(mintLeaderboardTotalsTable),
+    db
+      .select({
+        walletAddress: mintLeaderboardTotalsTable.walletAddress,
+        mintCount: mintLeaderboardTotalsTable.mintCount,
+      })
+      .from(mintLeaderboardTotalsTable)
+      .orderBy(
+        desc(mintLeaderboardTotalsTable.mintCount),
+        asc(mintLeaderboardTotalsTable.walletAddress),
+      )
+      .limit(limit)
+      .offset(offset),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(skillMintRecordsTable)
+      .where(and(
+        eq(skillMintRecordsTable.marketEligible, true),
+        isNull(skillMintRecordsTable.countedAt),
+      )),
+  ]);
 
-  if (!leaderboardRefresh) {
-    leaderboardRefresh = buildLeaderboard().finally(() => {
-      leaderboardRefresh = null;
+  const rankedEntries = entries.map((row, index) => ({
+    rank: offset + index + 1,
+    wallet: row.walletAddress,
+    mintCount: row.mintCount,
+  }));
+
+  return {
+    entries: rankedEntries,
+    totalMints: summary?.totalMints ?? 0,
+    totalMinters: summary?.totalMinters ?? 0,
+    unresolved: unresolved?.count ?? 0,
+    limit,
+    offset,
+    hasMore: offset + rankedEntries.length < (summary?.totalMinters ?? 0),
+    cachedAt: Date.now(),
+  };
+}
+
+async function getLeaderboard(limit: number, offset: number): Promise<LeaderboardResponse> {
+  const now = Date.now();
+  const cacheKey = `${limit}:${offset}`;
+  const cached = leaderboardCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.payload;
+  }
+  const existingRequest = leaderboardInFlight.get(cacheKey);
+  if (existingRequest) return existingRequest;
+
+  const request = buildLeaderboard(limit, offset)
+    .then((payload) => {
+      if (leaderboardCache.size >= MAX_CACHED_LEADERBOARD_PAGES) {
+        const oldestKey = leaderboardCache.keys().next().value;
+        if (oldestKey) leaderboardCache.delete(oldestKey);
+      }
+      leaderboardCache.set(cacheKey, {
+        payload,
+        expiresAt: Date.now() + LEADERBOARD_TTL_MS,
+      });
+      return payload;
+    })
+    .finally(() => {
+      leaderboardInFlight.delete(cacheKey);
     });
-  }
 
+  leaderboardInFlight.set(cacheKey, request);
+  return request;
+}
+
+router.get("/leaderboard", async (req, res) => {
   try {
-    res.json(await leaderboardRefresh);
+    const limit = parsePageParam(
+      req.query.limit,
+      DEFAULT_LEADERBOARD_LIMIT,
+      1,
+      MAX_LEADERBOARD_LIMIT,
+    );
+    const offset = parsePageParam(req.query.offset, 0, 0, 1_000_000);
+    res.json(await getLeaderboard(limit, offset));
   } catch (error) {
-    next(error);
+    const message = error instanceof Error ? error.message : "Failed to load leaderboard";
+    res.status(500).json({ message });
   }
 });
 

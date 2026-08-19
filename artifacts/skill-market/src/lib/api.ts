@@ -362,11 +362,20 @@ export interface LeaderboardResponse {
   totalMints:   number;
   totalMinters: number;
   unresolved:   number;
+  limit:        number;
+  offset:       number;
+  hasMore:      boolean;
   cachedAt:     number;
 }
 
 export const leaderboardApi = {
-  get: () => apiFetch<LeaderboardResponse>("/leaderboard"),
+  get: (params: { limit?: number; offset?: number } = {}) => {
+    const query = new URLSearchParams({
+      limit: String(params.limit ?? 100),
+      offset: String(params.offset ?? 0),
+    });
+    return apiFetch<LeaderboardResponse>(`/leaderboard?${query}`);
+  },
 };
 
 // ---------------------------------------------------------------------------

@@ -76,10 +76,12 @@ export function useSkillStats(id: string | undefined) {
 // ---------------------------------------------------------------------------
 // Public Mint leaderboard
 // ---------------------------------------------------------------------------
-export function useLeaderboard() {
+export function useLeaderboard(params: { limit?: number; offset?: number } = {}) {
+  const limit = params.limit ?? 100;
+  const offset = params.offset ?? 0;
   return useQuery({
-    queryKey: ["leaderboard"],
-    queryFn: () => leaderboardApi.get(),
+    queryKey: ["leaderboard", limit, offset],
+    queryFn: () => leaderboardApi.get({ limit, offset }),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });

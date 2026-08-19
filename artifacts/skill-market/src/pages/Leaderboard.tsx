@@ -1,11 +1,22 @@
+import { useState } from "react";
 import { useLeaderboard } from "@/hooks/use-skills";
 import { useAccount } from "wagmi";
 import Navbar from "@/components/Navbar";
-import { Loader2, AlertCircle, Activity, ExternalLink, Award } from "lucide-react";
+import {
+  Loader2,
+  AlertCircle,
+  Activity,
+  ExternalLink,
+  Award,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 
 export default function Leaderboard() {
+  const pageSize = 100;
+  const [offset, setOffset] = useState(0);
   const { address } = useAccount();
-  const { data, isLoading, error } = useLeaderboard();
+  const { data, isLoading, error } = useLeaderboard({ limit: pageSize, offset });
 
   const shortenAddress = (addr: string) => {
     if (!addr || addr.length < 10) return addr;
@@ -131,6 +142,35 @@ export default function Leaderboard() {
                       })}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            )}
+
+            {data.totalMinters > data.limit && (
+              <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm">
+                <span className="text-muted-foreground">
+                  Showing {data.offset + 1}–{Math.min(data.offset + data.entries.length, data.totalMinters)}
+                  {" "}of {data.totalMinters.toLocaleString()} minters
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOffset(Math.max(0, data.offset - data.limit))}
+                    disabled={data.offset === 0}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOffset(data.offset + data.limit)}
+                    disabled={!data.hasMore}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
             )}

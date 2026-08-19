@@ -9,6 +9,7 @@ import { uploadSkillManifest } from "../services/storage.js";
 import { invalidatePrefix, cacheKey } from "../services/cache.js";
 import { logger } from "../lib/logger.js";
 import { isAdminWallet } from "../lib/admin-auth.js";
+import { indexConfirmedSkillMint } from "../services/mint-index.js";
 
 // Used for routes that invoke on-chain txs signed by the deployer key —
 // those remain restricted to the platform deployer wallet only.
@@ -79,13 +80,28 @@ router.post(
       return;
     }
 
-    await db
+    const [claimedSkill] = await db
       .update(skillsTable)
       .set({ mintStatus: "claimed", ownerAddress: claim.walletAddress, updatedAt: new Date() })
-      .where(eq(skillsTable.tokenId, claim.tokenId));
+      .where(eq(skillsTable.tokenId, claim.tokenId))
+      .returning({ skillId: skillsTable.skillId });
 
     invalidatePrefix(cacheKey(16661, "getSkillOnChain", claim.tokenId));
     invalidatePrefix(cacheKey(16661, "getOnChainOwner", claim.tokenId));
+
+    if (claimedSkill) {
+      try {
+        await indexConfirmedSkillMint({
+          skillId: claimedSkill.skillId,
+          tokenId: claim.tokenId,
+        });
+      } catch (err) {
+        logger.warn(
+          { err, skillId: claimedSkill.skillId, tokenId: claim.tokenId },
+          "admin claim: deferred Mint index repair to event listener",
+        );
+      }
+    }
 
     logger.info({ claimId, tokenId: claim.tokenId, walletAddress: claim.walletAddress }, "claim completed");
     res.json({ claim: updated });
@@ -181,6 +197,7 @@ router.post(
 
     // ── On-chain mint ─────────────────────────────────────────────────────
     let tokenId: number;
+    let mintTxHash: string;
     try {
       const result = await mintSkillOnChain(
         skill.manifestOwner,
@@ -188,6 +205,7 @@ router.post(
         uploadResult.rootHash
       );
       tokenId = result.tokenId;
+      mintTxHash = result.txHash;
       logger.info({ skillId, tokenId, txHash: result.txHash, uploaded: uploadResult.uploaded }, "skill minted on-chain");
     } catch (err) {
       // Roll back minting lock
@@ -216,6 +234,12 @@ router.post(
 
     // Invalidate any cached on-chain data for this tokenId
     invalidatePrefix(cacheKey(16661, "getSkillOnChain", tokenId));
+
+    try {
+      await indexConfirmedSkillMint({ skillId, tokenId, txHash: mintTxHash });
+    } catch (err) {
+      logger.warn({ err, skillId, tokenId }, "admin mint: deferred Mint index repair to event listener");
+    }
 
     res.json({
       skill: updated,

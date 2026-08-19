@@ -1,4 +1,4 @@
-import { createPublicClient, http, formatEther } from "viem";
+import { createPublicClient, http, formatEther, decodeEventLog } from "viem";
 import { ZEROG_MAINNET, SkillNFTV3_ABI as SkillNFT_ABI, SkillFunOracle_ABI, getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
 import { cached, cacheKey, TTL } from "./cache.js";
@@ -38,26 +38,30 @@ async function rpcCall<T>(method: string, fn: () => Promise<T>): Promise<T> {
  * This is the canonical source used by the Skill detail "Minted by" row and
  * the public leaderboard. Pre-V3 tokens that do not expose minter() return null.
  */
-export async function getSkillMinter(tokenId: number): Promise<string | null> {
+export async function getSkillMinterStrict(tokenId: number): Promise<string | null> {
   const key = cacheKey(CHAIN_ID, "getSkillMinter", tokenId);
   return cached(key, TTL.SKILL_METADATA, () =>
     rpcCall("getSkillMinter", async () => {
-      try {
-        const minter = await client.readContract({
-          address: addresses.SkillNFT as `0x${string}`,
-          abi: SkillNFT_ABI,
-          functionName: "minter",
-          args: [BigInt(tokenId)],
-        }) as string;
-        const normalized = minter.toLowerCase();
-        return normalized === "0x0000000000000000000000000000000000000000"
-          ? null
-          : normalized;
-      } catch {
-        return null;
-      }
+      const minter = await client.readContract({
+        address: addresses.SkillNFT as `0x${string}`,
+        abi: SkillNFT_ABI,
+        functionName: "minter",
+        args: [BigInt(tokenId)],
+      }) as string;
+      const normalized = minter.toLowerCase();
+      return normalized === "0x0000000000000000000000000000000000000000"
+        ? null
+        : normalized;
     })
   );
+}
+
+export async function getSkillMinter(tokenId: number): Promise<string | null> {
+  try {
+    return await getSkillMinterStrict(tokenId);
+  } catch {
+    return null;
+  }
 }
 
 export async function getSkillOnChain(tokenId: number) {
@@ -131,6 +135,72 @@ export async function getOnChainOwner(tokenId: number): Promise<string | null> {
     } catch {
       return null; // token not yet minted or reverted
     }
+  });
+}
+
+export interface MintEventMetadata {
+  tokenId:     number;
+  txHash:      string;
+  blockNumber: bigint;
+  blockHash:   string;
+  logIndex:    number;
+  mintedAt:    Date;
+  repoUrl:     string | null;
+  skillUri:    string | null;
+  rootHash:    string | null;
+}
+
+/**
+ * Resolve a confirmed SkillRegistered log from a transaction receipt.
+ * Used by the synchronous confirmation path; the block listener remains the
+ * eventual source that repairs missed confirmations and backfills history.
+ */
+export async function getMintEventMetadata(
+  txHash: string,
+  expectedTokenId?: number,
+): Promise<MintEventMetadata | null> {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return null;
+
+  return rpcCall("getMintEventMetadata", async () => {
+    const receipt = await client.getTransactionReceipt({ hash: txHash as `0x${string}` });
+    if (receipt.status !== "success") return null;
+
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() !== addresses.SkillNFT.toLowerCase()) continue;
+      try {
+        const decoded = decodeEventLog({
+          abi: SkillNFT_ABI,
+          data: log.data,
+          topics: log.topics,
+        });
+        if (decoded.eventName !== "SkillRegistered") continue;
+
+        const args = decoded.args as {
+          tokenId: bigint;
+          repoUrl?: string;
+          skillURI?: string;
+          rootHash?: string;
+        };
+        const tokenId = Number(args.tokenId);
+        if (expectedTokenId !== undefined && tokenId !== expectedTokenId) continue;
+
+        const block = await client.getBlock({ blockNumber: receipt.blockNumber });
+        return {
+          tokenId,
+          txHash: receipt.transactionHash,
+          blockNumber: receipt.blockNumber,
+          blockHash: receipt.blockHash,
+          logIndex: log.logIndex ?? 0,
+          mintedAt: new Date(Number(block.timestamp) * 1000),
+          repoUrl: args.repoUrl ?? null,
+          skillUri: args.skillURI ?? null,
+          rootHash: args.rootHash ?? null,
+        };
+      } catch {
+        // Receipt also contains ERC-721 Transfer and other unrelated logs.
+      }
+    }
+    return null;
   });
 }
 

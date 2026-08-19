@@ -4,8 +4,11 @@ import {
   integer,
   timestamp,
   pgEnum,
+  json,
   jsonb,
   boolean,
+  bigint,
+  varchar,
   uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
@@ -61,7 +64,7 @@ export const skillsTable = pgTable(
     updatedAt:     timestamp("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    index("skills_token_id_idx").on(t.tokenId),
+    uniqueIndex("skills_token_id_unique").on(t.tokenId),
     index("skills_owner_idx").on(t.ownerAddress),
     index("skills_mint_status_idx").on(t.mintStatus),
   ]
@@ -74,6 +77,91 @@ export const insertSkillSchema = createInsertSchema(skillsTable).omit({
 export const selectSkillSchema = createSelectSchema(skillsTable);
 export type InsertSkill = z.infer<typeof insertSkillSchema>;
 export type Skill = typeof skillsTable.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// skill_mint_records
+// Durable projection of SkillNFT registrations. Chain remains the source of
+// truth; this table makes leaderboard reads independent of per-token RPC calls.
+// ---------------------------------------------------------------------------
+export const skillMintRecordsTable = pgTable(
+  "skill_mint_records",
+  {
+    tokenId:         integer("token_id").primaryKey(),
+    skillId:         text("skill_id").references(() => skillsTable.skillId, { onDelete: "set null" }),
+    minterAddress:   text("minter_address"),
+    txHash:          text("tx_hash"),
+    blockNumber:     bigint("block_number", { mode: "bigint" }),
+    blockHash:       text("block_hash"),
+    logIndex:        integer("log_index"),
+    mintedAt:        timestamp("minted_at", { withTimezone: true }),
+    marketEligible:  boolean("market_eligible").notNull().default(false),
+    countedAt:       timestamp("counted_at", { withTimezone: true }),
+    createdAt:       timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt:       timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("skill_mint_tx_log_unique").on(t.txHash, t.logIndex),
+    index("skill_mint_skill_idx").on(t.skillId),
+    index("skill_mint_minter_idx").on(t.minterAddress),
+    index("skill_mint_eligible_idx").on(t.marketEligible, t.countedAt),
+    index("skill_mint_block_idx").on(t.blockNumber),
+  ]
+);
+
+export type SkillMintRecord = typeof skillMintRecordsTable.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// mint_leaderboard_totals
+// One row per minter. Updated transactionally when an eligible Mint record is
+// counted for the first time, so leaderboard reads are O(number of wallets).
+// ---------------------------------------------------------------------------
+export const mintLeaderboardTotalsTable = pgTable(
+  "mint_leaderboard_totals",
+  {
+    walletAddress: text("wallet_address").primaryKey(),
+    mintCount:     integer("mint_count").notNull().default(0),
+    updatedAt:     timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("mint_leaderboard_rank_idx").on(t.mintCount.desc(), t.walletAddress),
+  ]
+);
+
+export type MintLeaderboardTotal = typeof mintLeaderboardTotalsTable.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// indexer_checkpoints
+// Generic durable cursor used by chain-log and database reconciliation streams.
+// ---------------------------------------------------------------------------
+export const indexerCheckpointsTable = pgTable(
+  "indexer_checkpoints",
+  {
+    streamId:        text("stream_id").primaryKey(),
+    chainId:         integer("chain_id").notNull(),
+    contractAddress: text("contract_address").notNull(),
+    cursorValue:     bigint("cursor_value", { mode: "bigint" }).notNull(),
+    updatedAt:       timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  }
+);
+
+export type IndexerCheckpoint = typeof indexerCheckpointsTable.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// session
+// Managed at runtime by connect-pg-simple. Keeping its existing shape in the
+// Drizzle schema prevents db:push from treating it as an orphaned table.
+// ---------------------------------------------------------------------------
+export const sessionTable = pgTable(
+  "session",
+  {
+    sid:    varchar("sid").primaryKey(),
+    sess:   json("sess").notNull(),
+    expire: timestamp("expire").notNull(),
+  },
+  (t) => [
+    index("IDX_session_expire").on(t.expire),
+  ]
+);
 
 // ---------------------------------------------------------------------------
 // bundles

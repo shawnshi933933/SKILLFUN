@@ -8,6 +8,7 @@ import { authMiddleware } from "../middleware/auth.js";
 import { getSkillOnChain } from "../services/chain.js";
 import { logger } from "../lib/logger.js";
 import { isAdminWallet } from "../lib/admin-auth.js";
+import { indexConfirmedSkillMint } from "../services/mint-index.js";
 
 const router = Router();
 
@@ -304,6 +305,25 @@ router.post("/claims/:id/complete", authMiddleware("complete-claim"), async (req
   if (!updated) {
     apiError(res, ErrorCode.CONFLICT, "Claim status changed concurrently; please refresh and retry");
     return;
+  }
+
+  const [claimedSkill] = await db
+    .select({ skillId: skillsTable.skillId })
+    .from(skillsTable)
+    .where(eq(skillsTable.tokenId, existing.tokenId))
+    .limit(1);
+  if (claimedSkill) {
+    try {
+      await indexConfirmedSkillMint({
+        skillId: claimedSkill.skillId,
+        tokenId: existing.tokenId,
+      });
+    } catch (err) {
+      logger.warn(
+        { err, skillId: claimedSkill.skillId, tokenId: existing.tokenId },
+        "claim completion: deferred Mint index repair to event listener",
+      );
+    }
   }
 
   logger.info({ claimId, txHash, walletAddress: callerWallet }, "claim completed on-chain");

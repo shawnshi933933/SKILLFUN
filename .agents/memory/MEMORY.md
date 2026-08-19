@@ -2,3 +2,4 @@
 - [0G Storage Mainnet Config](0g-storage-mainnet.md) — indexer DNS is NXDOMAIN; use 4 direct boot node IPs on port 5678 instead
 - [Oracle Ownable Upgrade](oracle-ownable-upgrade.md) — V3 Oracle + new SkillNFT deployed; owner is 0xc56f70…; mutable oracle/skillNFT pointers
 - [SkillNFT V3 UUPS Proxy](skillnft-v3-proxy.md) — V3 proxy at 0x4cEC76bF…; adds minter(); Oracle wiring PENDING (owner 0xC56f70… must call setSkillNFT)
+- [Managed PostgreSQL schema changes](managed-schema-publish.md) — use dev schema push and Replit Publish diff; never add custom production migration hooks.
