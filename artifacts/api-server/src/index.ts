@@ -2,6 +2,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { startEventListener } from "./services/event-listener.js";
 import { pool } from "@workspace/db";
+import { refreshMarketplaceTagVocabulary, startTagVocabularyRefresh } from "./services/tag-vocabulary.js";
 
 const rawPort = process.env["PORT"];
 
@@ -33,7 +34,14 @@ async function ensureSessionTable(): Promise<void> {
 }
 
 ensureSessionTable()
-  .then(() => {
+  .then(async () => {
+    try {
+      await refreshMarketplaceTagVocabulary("server startup");
+    } catch {
+      // AI analysis will return a clear retryable error until a scheduled refresh succeeds.
+      logger.error("Server started without a ready tag vocabulary");
+    }
+
     app.listen(port, (err) => {
       if (err) {
         logger.error({ err }, "Error listening on port");
@@ -45,6 +53,7 @@ ensureSessionTable()
       // Start background event listener for SkillNFT on-chain events
       // (Authorization, AuthorizationsPurged, DataHashUpdated)
       startEventListener();
+      startTagVocabularyRefresh();
     });
   })
   .catch((err) => {

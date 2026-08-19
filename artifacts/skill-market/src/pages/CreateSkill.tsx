@@ -304,7 +304,7 @@ export default function CreateSkill() {
           newAiFields.add("tags");
         }
 
-        return { data: { ...s.data, ...updates }, aiFields: newAiFields };
+        return { ...s, data: { ...s.data, ...updates }, aiFields: newAiFields };
       });
 
       setAiStatus("done");

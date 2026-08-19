@@ -19,6 +19,7 @@ import { invalidatePrefix, cacheKey } from "../services/cache.js";
 import { getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
 import { indexConfirmedSkillMint } from "../services/mint-index.js";
+import { getMarketplaceTagVocabulary, syncMarketplaceTagVocabulary, TagVocabularyUnavailableError } from "../services/tag-vocabulary.js";
 
 const SKILL_NFT_ADDRESS = getAddresses(16661).SkillNFT.toLowerCase();
 
@@ -267,6 +268,7 @@ router.post("/skills", async (req, res) => {
     })
     .returning();
 
+  await syncMarketplaceTagVocabulary("community skill registration");
   logger.info({ skillId, repoUrl, owner: resolvedOwner }, "skill registered (pending review)");
   res.status(201).json({ skill });
 });
@@ -447,6 +449,7 @@ router.post("/skills/prepare-mint", async (req, res) => {
   }
 
   logger.info({ skillId, repoUrl, ownerMode, caller: callerAddress }, "prepare-mint: manifest ready");
+  await syncMarketplaceTagVocabulary("self-mint skill registration");
 
   res.status(201).json({
     skillId,
@@ -915,6 +918,9 @@ router.patch("/skills/:id", authMiddleware("update-skill"), async (req, res) => 
     logger.info({ skillId, newContentVersion: updated.contentVersion }, "skill rootHash updated — contentVersion incremented, agent proofs invalidated");
   }
 
+  if (meta !== undefined) {
+    await syncMarketplaceTagVocabulary("skill metadata update");
+  }
   res.json({ skill: updated });
 });
 
@@ -1335,18 +1341,18 @@ router.post("/skills/:id/ai-re-analyze", authMiddleware("update-skill"), async (
     return;
   }
 
-  // Collect existing marketplace tags so AI can prefer reusing them
-  const rows = await db.select({ meta: skillsTable.meta }).from(skillsTable);
-  const existingDbTags = Array.from(new Set(
-    rows
-      .flatMap(r => {
-        const m = r.meta as Record<string, unknown> | null;
-        const t = m?.tags;
-        return Array.isArray(t) ? (t as string[]) : [];
-      })
-      .map(s => String(s).toLowerCase().trim())
-      .filter(Boolean)
-  )).slice(0, 60);
+  // Read the prepared marketplace vocabulary; re-analysis never scans all Skills.
+  let existingDbTags: string[];
+  try {
+    existingDbTags = getMarketplaceTagVocabulary();
+  } catch (err) {
+    logger.error({ err, skillId }, "ai-re-analyze: tag vocabulary unavailable");
+    const message = err instanceof TagVocabularyUnavailableError
+      ? "Tag vocabulary is refreshing. Please try AI analysis again shortly."
+      : "Tag vocabulary is unavailable. Please try AI analysis again shortly.";
+    apiError(res, ErrorCode.INTERNAL, message);
+    return;
+  }
 
   // Detect file type from content
   const rawContent = cache.decryptedContent;
@@ -1371,6 +1377,7 @@ router.post("/skills/:id/ai-re-analyze", authMiddleware("update-skill"), async (
     .set({ meta: newMeta, updatedAt: new Date() })
     .where(eq(skillsTable.skillId, skillId));
 
+  await syncMarketplaceTagVocabulary("AI skill re-analysis");
   logger.info({ skillId, tags: aiResult.tags, capCount: aiResult.capabilities.length }, "ai-re-analyze: updated skill tags + capabilities");
 
   res.json({ tags: aiResult.tags, capabilities: aiResult.capabilities });

@@ -10,6 +10,7 @@ import { invalidatePrefix, cacheKey } from "../services/cache.js";
 import { logger } from "../lib/logger.js";
 import { isAdminWallet } from "../lib/admin-auth.js";
 import { indexConfirmedSkillMint } from "../services/mint-index.js";
+import { syncMarketplaceTagVocabulary } from "../services/tag-vocabulary.js";
 
 // Used for routes that invoke on-chain txs signed by the deployer key —
 // those remain restricted to the platform deployer wallet only.
@@ -387,6 +388,9 @@ router.post(
       return { updatedSkills, updatedBundles };
     });
 
+    if (updatedSkills > 0) {
+      await syncMarketplaceTagVocabulary("admin tag merge");
+    }
     logger.info({ fromTags, toTag: canonical, updatedSkills, updatedBundles }, "tags merged");
     res.json({ updatedSkills, updatedBundles });
   }

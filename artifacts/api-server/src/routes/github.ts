@@ -11,8 +11,7 @@ import { Router } from "express";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
 import { analyzeSkillContent } from "../services/ai.js";
-import { db } from "@workspace/db";
-import { skillsTable } from "@workspace/db";
+import { getMarketplaceTagVocabulary, TagVocabularyUnavailableError } from "../services/tag-vocabulary.js";
 
 const router = Router();
 
@@ -391,21 +390,17 @@ router.post("/github/ai-analyze", async (req, res) => {
     return;
   }
 
-  // ── Fetch existing marketplace tags to help AI reuse them ─────────────────
-  let existingDbTags: string[] = [];
+  // ── Read the prepared marketplace vocabulary (never scan Skills per request)
+  let existingDbTags: string[];
   try {
-    const rows = await db.select({ meta: skillsTable.meta }).from(skillsTable);
-    existingDbTags = Array.from(new Set(
-      rows.flatMap(r => {
-        const m = r.meta as Record<string, unknown> | null;
-        const t = m?.tags;
-        return Array.isArray(t) ? (t as string[]) : [];
-      })
-        .map(s => String(s).toLowerCase().trim())
-        .filter(Boolean)
-    )).slice(0, 60);
-  } catch (e) {
-    logger.warn({ err: e }, "ai-analyze: could not fetch existing tags — proceeding without");
+    existingDbTags = getMarketplaceTagVocabulary();
+  } catch (err) {
+    logger.error({ err }, "ai-analyze: tag vocabulary unavailable");
+    const message = err instanceof TagVocabularyUnavailableError
+      ? "Tag vocabulary is refreshing. Please try AI analysis again shortly."
+      : "Tag vocabulary is unavailable. Please try AI analysis again shortly.";
+    apiError(res, ErrorCode.INTERNAL, message);
+    return;
   }
 
   // ── Call AI service ───────────────────────────────────────────────────────
