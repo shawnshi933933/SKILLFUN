@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { skillsApi, bundlesApi, chainApi, authApi, proofsApi } from "@/lib/api";
+import { skillsApi, bundlesApi, chainApi, authApi, proofsApi, leaderboardApi } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
 // Skills
@@ -70,6 +70,18 @@ export function useSkillStats(id: string | undefined) {
     enabled: !!id,
     staleTime: 20_000,
     refetchInterval: 30_000,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Public Mint leaderboard
+// ---------------------------------------------------------------------------
+export function useLeaderboard() {
+  return useQuery({
+    queryKey: ["leaderboard"],
+    queryFn: () => leaderboardApi.get(),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
   });
 }
 

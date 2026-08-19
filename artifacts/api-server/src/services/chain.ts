@@ -33,6 +33,33 @@ async function rpcCall<T>(method: string, fn: () => Promise<T>): Promise<T> {
 // Public API
 // ---------------------------------------------------------------------------
 
+/**
+ * Return the wallet recorded by SkillNFT as the original minter for a token.
+ * This is the canonical source used by the Skill detail "Minted by" row and
+ * the public leaderboard. Pre-V3 tokens that do not expose minter() return null.
+ */
+export async function getSkillMinter(tokenId: number): Promise<string | null> {
+  const key = cacheKey(CHAIN_ID, "getSkillMinter", tokenId);
+  return cached(key, TTL.SKILL_METADATA, () =>
+    rpcCall("getSkillMinter", async () => {
+      try {
+        const minter = await client.readContract({
+          address: addresses.SkillNFT as `0x${string}`,
+          abi: SkillNFT_ABI,
+          functionName: "minter",
+          args: [BigInt(tokenId)],
+        }) as string;
+        const normalized = minter.toLowerCase();
+        return normalized === "0x0000000000000000000000000000000000000000"
+          ? null
+          : normalized;
+      } catch {
+        return null;
+      }
+    })
+  );
+}
+
 export async function getSkillOnChain(tokenId: number) {
   const key = cacheKey(CHAIN_ID, "getSkillOnChain", tokenId);
   return cached(key, TTL.SKILL_METADATA, () =>
@@ -56,18 +83,11 @@ export async function getSkillOnChain(tokenId: number) {
           functionName: "ownerOf",
           args: [BigInt(tokenId)],
         }).catch(() => null), // not minted yet
-        client.readContract({
-          address: addresses.SkillNFT as `0x${string}`,
-          abi: SkillNFT_ABI,
-          functionName: "minter",
-          args: [BigInt(tokenId)],
-        }).catch(() => null), // pre-V3 fallback
+        getSkillMinter(tokenId),
       ]);
-      const minterAddr = minter as string | null;
       return {
         tokenId, manifestOwner, intelligentData, owner,
-        minter: (minterAddr && minterAddr !== "0x0000000000000000000000000000000000000000")
-          ? minterAddr : null,
+        minter,
       };
     })
   );

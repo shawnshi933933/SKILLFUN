@@ -28,6 +28,7 @@ export default function Navbar() {
   const navLinks = [
     { href: "/app/market", label: "Market", external: false },
     { href: "/app/dashboard", label: "Dashboard", external: false },
+    { href: "/app/leaderboard", label: "Leaderboard", external: false },
     { href: "/app/claim", label: "Claim Skill", external: false },
     { href: "/mcp/agent-guide.md", label: "Agent Guide", external: true },
   ];

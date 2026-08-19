@@ -9,6 +9,7 @@ import NotFound from "@/pages/not-found";
 import Landing from "@/pages/Landing";
 import Market from "@/pages/Market";
 import Dashboard from "@/pages/Dashboard";
+import Leaderboard from "@/pages/Leaderboard";
 import SkillDetail from "@/pages/SkillDetail";
 import BundleDetail from "@/pages/BundleDetail";
 import CreateSkill from "@/pages/CreateSkill";
@@ -48,6 +49,7 @@ function Router() {
       <Route path="/app/flywheel" component={Flywheel} />
       <Route path="/app/profile" component={Profile} />
       <Route path="/app/dashboard" component={Dashboard} />
+      <Route path="/app/leaderboard" component={Leaderboard} />
       <Route path="/app/curator/skills" component={CuratorSkills} />
       <Route path="/app/creator/skills" component={CreatorSkills} />
       <Route path="/app/admin/claims" component={AdminClaims} />

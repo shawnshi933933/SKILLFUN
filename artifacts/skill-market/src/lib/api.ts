@@ -351,6 +351,24 @@ export const statsApi = {
   get: () => apiFetch<PlatformStats>("/stats"),
 };
 
+export interface LeaderboardEntry {
+  rank:      number;
+  wallet:    string;
+  mintCount: number;
+}
+
+export interface LeaderboardResponse {
+  entries:      LeaderboardEntry[];
+  totalMints:   number;
+  totalMinters: number;
+  unresolved:   number;
+  cachedAt:     number;
+}
+
+export const leaderboardApi = {
+  get: () => apiFetch<LeaderboardResponse>("/leaderboard"),
+};
+
 // ---------------------------------------------------------------------------
 // Chain reads (BFF — no direct RPC from frontend)
 // ---------------------------------------------------------------------------
