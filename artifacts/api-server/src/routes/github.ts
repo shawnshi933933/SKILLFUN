@@ -377,6 +377,19 @@ router.post("/github/ai-analyze", async (req, res) => {
     apiError(res, ErrorCode.INVALID_INPUT, "fileType is required");
     return;
   }
+  const isSkillManifest =
+    fileType === "skillfun.json"
+    || fileType === "skill.md"
+    || fileType === "SKILL.md"
+    || fileType === "Skill.md";
+  if (!isSkillManifest) {
+    apiError(
+      res,
+      ErrorCode.INVALID_INPUT,
+      "AI analysis requires skillfun.json or skill.md; README.md fallback is not supported",
+    );
+    return;
+  }
 
   // ── Fetch existing marketplace tags to help AI reuse them ─────────────────
   let existingDbTags: string[] = [];

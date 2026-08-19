@@ -187,6 +187,8 @@ export default function CreateSkill() {
         fetchedForRepo:  repo,
         possiblyPrivate: result.possiblyPrivate ?? false,
       });
+      setAiStatus("idle");
+      setFs((s) => ({ ...s, aiFields: new Set<string>() }));
 
       // Auto-fill from parsed data — never overwrite manually-edited fields
       // NOTE: capabilities and tags are AI-only — not prefilled from manifest
@@ -224,7 +226,15 @@ export default function CreateSkill() {
   const analyzeWithAi = async (rawContent?: string, fileType?: string) => {
     const content = rawContent ?? gh.rawContent;
     const type    = fileType    ?? gh.fileType;
-    if (!content || !type) return;
+    const isSkillManifest =
+      type === "skillfun.json"
+      || type === "skill.md"
+      || type === "SKILL.md"
+      || type === "Skill.md";
+    if (!content || !isSkillManifest) {
+      setAiStatus("idle");
+      return;
+    }
     setAiStatus("loading");
 
     try {
@@ -281,8 +291,17 @@ export default function CreateSkill() {
   // True when the repo was fetched but only a README fallback was found (no skill.md / skillfun.json)
   const isReadmeFallback = gh.status === "found" && gh.fileType === "README.md";
 
-  // skill.md or skillfun.json must be present to proceed
-  const hasSkillManifest = gh.status === "found" && gh.fileType !== "README.md";
+  const canUseAi =
+    gh.status === "found"
+    && !!gh.rawContent
+    && (
+      gh.fileType === "skillfun.json"
+      || gh.fileType === "skill.md"
+      || gh.fileType === "SKILL.md"
+      || gh.fileType === "Skill.md"
+    );
+  // A supported manifest is required before the Skill can be minted.
+  const hasSkillManifest = canUseAi;
 
   const canNext = () => {
     if (step === 0) return (
@@ -518,21 +537,26 @@ export default function CreateSkill() {
                       Fetch your GitHub repo first, then let AI fill these fields
                     </p>
                   </div>
-                  {gh.status === "found" && gh.rawContent && (
+                  {gh.status !== "idle" && gh.status !== "loading" && (
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       className={`gap-1.5 text-xs h-7 px-3 border transition-colors ${
-                        aiStatus === "done"
+                        !canUseAi
+                          ? "border-white/10 text-muted-foreground/50 opacity-60 cursor-not-allowed"
+                          : aiStatus === "done"
                           ? "border-violet-500/40 text-violet-400 bg-violet-500/10"
                           : "border-white/10 text-muted-foreground hover:text-foreground"
                       }`}
                       onClick={() => analyzeWithAi()}
-                      disabled={aiStatus === "loading"}
+                      disabled={aiStatus === "loading" || !canUseAi}
+                      title={!canUseAi ? "Add skillfun.json or skill.md to enable AI analysis" : undefined}
                     >
                       {aiStatus === "loading" ? (
                         <><Loader2 className="w-3 h-3 animate-spin" /> Analyzing…</>
+                      ) : !canUseAi ? (
+                        <><Sparkles className="w-3 h-3" /> Add a Skill manifest to analyze</>
                       ) : aiStatus === "done" ? (
                         <><Sparkles className="w-3 h-3" /> Re-analyze with AI</>
                       ) : (
@@ -541,6 +565,16 @@ export default function CreateSkill() {
                     </Button>
                   )}
                 </div>
+                {isReadmeFallback && (
+                  <p className="text-xs text-amber-400/80 -mt-2">
+                    AI analysis is disabled because only README.md was found. Add skillfun.json or skill.md to enable it.
+                  </p>
+                )}
+                {!canUseAi && !isReadmeFallback && gh.status !== "idle" && gh.status !== "loading" && (
+                  <p className="text-xs text-amber-400/80 -mt-2">
+                    AI analysis requires skillfun.json or skill.md in the repository.
+                  </p>
+                )}
                 {aiStatus === "done" && (
                   <p className="text-xs text-violet-400/80 -mt-2">
                     AI filled {aiFields.size} field{aiFields.size !== 1 ? "s" : ""}
