@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useSearch, Link } from "wouter";
 import Navbar from "@/components/Navbar";
 import SkillCard, { type SkillCardData } from "@/components/SkillCard";
@@ -145,7 +145,7 @@ export default function Market() {
   // Measure actual 2-row height using the first rendered tag button, then
   // watch for container-width changes via ResizeObserver so the clamp stays
   // correct after the viewport is resized.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = tagCloudRef.current;
     if (!el) return;
     function measure() {
@@ -161,11 +161,12 @@ export default function Market() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  // Re-run when tag list changes or the cloud is collapsed again (showAllTags→false)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allTags, showAllTags]);
+  // Re-run when the Skills tab remounts, its tag list changes, or the cloud is
+  // collapsed again (showAllTags→false). The tab dependency is essential because
+  // switching away unmounts the ref without changing the tag list.
+  }, [tab, allTags, showAllTags]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = bundleTagCloudRef.current;
     if (!el) return;
     function measure() {
@@ -181,8 +182,8 @@ export default function Market() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allBundleTags, showAllBundleTags]);
+  // Keep the Bundle cloud in sync with the same tab-remount lifecycle.
+  }, [tab, allBundleTags, showAllBundleTags]);
 
   // Pagination
   const PAGE_SIZE = 100;
