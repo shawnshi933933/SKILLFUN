@@ -157,7 +157,7 @@ export default function Docs() {
     setMobileNavOpen(false);
   }
 
-  const explorerBase = "https://chainscan-galileo.0g.ai/address";
+  const explorerBase = "https://chainscan.0g.ai/address";
 
   return (
     <div className="min-h-screen bg-background text-foreground">
