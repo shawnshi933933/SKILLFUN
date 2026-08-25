@@ -15,24 +15,28 @@ import {
   parseSkillAnalysisResponse,
 } from "./ai-response.js";
 import {
-  extractModelIds,
+  extractModelCandidates,
   isModelSelectionError,
-  rankAvailableModels,
-  selectAvailableModel,
+  rankModelCandidates,
+  selectModelCandidate,
+  type ModelCandidate,
 } from "./ai-models.js";
 
 export { AiResponseFormatError } from "./ai-response.js";
 
-const MODEL_DISCOVERY_TTL_MS = 5 * 60 * 1_000;
 const MAX_MODEL_PERMISSION_ATTEMPTS = 6;
-interface ModelDiscoveryCache {
-  baseURL: string;
-  modelIds: string[];
-  expiresAt: number;
+
+export interface SelectedAiModel {
+  modelId: string;
+  promptPrice: string | null;
+  completionPrice: string | null;
 }
 
-let modelDiscoveryCache: ModelDiscoveryCache | null = null;
-let selectedModelCache: { baseURL: string; model: string; expiresAt: number } | null = null;
+export interface AiModelSelectionStore {
+  load(routerBaseUrl: string): Promise<SelectedAiModel | null>;
+  save(routerBaseUrl: string, selection: SelectedAiModel): Promise<void>;
+  clear(routerBaseUrl: string): Promise<void>;
+}
 
 export class AiModelUnavailableError extends Error {
   constructor(message = "No chat-capable AI model is available from the 0G Router") {
@@ -65,16 +69,7 @@ function summarizeProviderError(error: unknown): Record<string, unknown> {
 
 async function discoverAvailableModels(
   client: OpenAI,
-  forceRefresh = false,
-): Promise<string[]> {
-  const baseURL = getBaseURL();
-  const now = Date.now();
-  const cached = modelDiscoveryCache;
-
-  if (!forceRefresh && cached && cached.baseURL === baseURL && cached.expiresAt > now) {
-    return cached.modelIds;
-  }
-
+): Promise<ModelCandidate[]> {
   let listing: unknown;
   try {
     listing = await client.models.list();
@@ -88,77 +83,85 @@ async function discoverAvailableModels(
     );
   }
 
-  const modelIds = extractModelIds(listing);
-  modelDiscoveryCache = {
-    baseURL,
-    modelIds,
-    expiresAt: now + MODEL_DISCOVERY_TTL_MS,
-  };
-  logger.info({ modelCount: modelIds.length }, "ai: discovered available 0G Router models");
+  const candidates = extractModelCandidates(listing);
+  logger.info({ modelCount: candidates.length }, "ai: discovered available 0G Router models");
 
-  if (!selectAvailableModel(modelIds)) {
+  if (!selectModelCandidate(candidates)) {
     throw new AiModelUnavailableError();
   }
-  return modelIds;
+  return candidates;
 }
 
-function cacheSelectedModel(model: string): void {
-  selectedModelCache = {
-    baseURL: getBaseURL(),
-    model,
-    expiresAt: Date.now() + MODEL_DISCOVERY_TTL_MS,
+async function persistentModelStore(): Promise<AiModelSelectionStore> {
+  const store = await import("./ai-model-store.js");
+  return {
+    load: store.loadAiModelSelection,
+    save: store.saveAiModelSelection,
+    clear: store.clearAiModelSelection,
   };
 }
 
-async function resolveInitialModel(client: OpenAI, explicitModel: string | null): Promise<string> {
-  if (explicitModel) return explicitModel;
+function selectionFromCandidate(candidate: ModelCandidate): SelectedAiModel {
+  return {
+    modelId: candidate.modelId,
+    promptPrice: candidate.promptPrice,
+    completionPrice: candidate.completionPrice,
+  };
+}
 
-  const now = Date.now();
-  const cached = selectedModelCache;
-  if (cached && cached.baseURL === getBaseURL() && cached.expiresAt > now) {
-    return cached.model;
+export async function resolveInitialModel(
+  client: OpenAI,
+  explicitModel: string | null,
+  store: AiModelSelectionStore,
+): Promise<SelectedAiModel> {
+  if (explicitModel) {
+    return { modelId: explicitModel, promptPrice: null, completionPrice: null };
   }
 
-  const model = selectAvailableModel(await discoverAvailableModels(client));
-  if (!model) throw new AiModelUnavailableError();
-  return model;
+  const baseURL = getBaseURL();
+  const savedModel = await store.load(baseURL);
+  if (savedModel) return savedModel;
+
+  const candidate = selectModelCandidate(await discoverAvailableModels(client));
+  if (!candidate) throw new AiModelUnavailableError();
+  return selectionFromCandidate(candidate);
 }
 
 export async function requestAnalysisWithModelRecovery(
   client: OpenAI,
-  preferredModel: string,
+  preferredModel: SelectedAiModel,
   systemPrompt: string,
   userPrompt: string,
-): Promise<{ text: string; model: string }> {
+  onModelInvalidated?: () => Promise<void>,
+): Promise<{ text: string; selection: SelectedAiModel }> {
   try {
     return {
-      text: await requestAnalysis(client, preferredModel, systemPrompt, userPrompt),
-      model: preferredModel,
+      text: await requestAnalysis(client, preferredModel.modelId, systemPrompt, userPrompt),
+      selection: preferredModel,
     };
   } catch (error) {
     if (!isModelSelectionError(error)) throw error;
 
-    selectedModelCache = null;
-    const candidates = rankAvailableModels(
-      await discoverAvailableModels(client, true),
-      preferredModel,
+    await onModelInvalidated?.();
+    const candidates = rankModelCandidates(
+      await discoverAvailableModels(client),
+      preferredModel.modelId,
     ).slice(0, MAX_MODEL_PERMISSION_ATTEMPTS - 1);
     if (candidates.length === 0) {
       throw new AiModelUnavailableError(
-        `Configured AI model "${preferredModel}" is not allowed by the 0G Router, and no alternative model was advertised.`,
+        `Configured AI model "${preferredModel.modelId}" is not allowed by the 0G Router, and no alternative model was advertised.`,
       );
     }
 
     logger.warn(
-      { requestedModel: preferredModel, candidateCount: candidates.length },
+      { requestedModel: preferredModel.modelId, candidateCount: candidates.length },
       "ai: selected 0G model was rejected; probing discovered alternatives",
     );
-    for (const fallbackModel of candidates) {
+    for (const fallbackCandidate of candidates) {
       try {
-        const text = await requestAnalysis(client, fallbackModel, systemPrompt, userPrompt);
-        cacheSelectedModel(fallbackModel);
-        logger.info({ model: fallbackModel }, "ai: selected allowed 0G Router model");
-        return { text, model: fallbackModel };
+        const text = await requestAnalysis(client, fallbackCandidate.modelId, systemPrompt, userPrompt);
+        logger.info({ model: fallbackCandidate.modelId }, "ai: selected allowed 0G Router model");
+        return { text, selection: selectionFromCandidate(fallbackCandidate) };
       } catch (fallbackError) {
         if (!isModelSelectionError(fallbackError)) throw fallbackError;
       }
@@ -267,10 +270,11 @@ export async function analyzeSkillContent(
 ): Promise<SkillAnalysis> {
   const client = buildClient();
   const configured = configuredModel();
-  const model = await resolveInitialModel(client, configured);
+  const modelStore = await persistentModelStore();
+  const model = await resolveInitialModel(client, configured, modelStore);
   const truncated = rawContent.slice(0, 8_000);
 
-  logger.info({ repoUrl, fileType, chars: truncated.length, model, existingTagCount: existingDbTags.length }, "ai: analyzing skill content via 0G Router");
+  logger.info({ repoUrl, fileType, chars: truncated.length, model: model.modelId, existingTagCount: existingDbTags.length }, "ai: analyzing skill content via 0G Router");
 
   const systemPrompt = buildSystemPrompt(existingDbTags);
   const userPrompt = `Analyze this skill file (${fileType}) from the repo "${repoUrl}":\n\n${truncated}`;
@@ -279,17 +283,18 @@ export async function analyzeSkillContent(
     model,
     systemPrompt,
     userPrompt,
+    configured ? undefined : () => modelStore.clear(getBaseURL()),
   );
-  const activeModel = firstRequest.model;
+  const activeModel = firstRequest.selection;
   const text = firstRequest.text;
   const parsed = parseSkillAnalysisResponse(text);
   if (parsed) {
-    if (!configured) cacheSelectedModel(activeModel);
+    if (!configured) await modelStore.save(getBaseURL(), activeModel);
     return parsed;
   }
 
   logger.warn(
-    { responseChars: text.length, model: activeModel, repoUrl },
+    { responseChars: text.length, model: activeModel.modelId, repoUrl },
     "ai: response did not include a complete Skill analysis object; retrying with strict JSON instruction",
   );
 
@@ -298,17 +303,18 @@ export async function analyzeSkillContent(
     activeModel,
     `${systemPrompt}\n\nCRITICAL: Begin with { and return only one JSON object. Do not include thinking, a preamble, Markdown fences, or any explanation.`,
     userPrompt,
+    configured ? undefined : () => modelStore.clear(getBaseURL()),
   );
-  const retryModel = retryRequest.model;
+  const retryModel = retryRequest.selection;
   const retryText = retryRequest.text;
   const retryParsed = parseSkillAnalysisResponse(retryText);
   if (retryParsed) {
-    if (!configured) cacheSelectedModel(retryModel);
+    if (!configured) await modelStore.save(getBaseURL(), retryModel);
     return retryParsed;
   }
 
   logger.warn(
-    { responseChars: retryText.length, model: retryModel, repoUrl },
+    { responseChars: retryText.length, model: retryModel.modelId, repoUrl },
     "ai: strict JSON retry did not include a complete Skill analysis object",
   );
   throw new AiResponseFormatError();

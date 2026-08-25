@@ -4,24 +4,59 @@ const NON_CHAT_MODEL_PATTERN =
 const CHAT_MODEL_HINT_PATTERN =
   /(?:chat|instruct|instruction|llm|gpt|qwen|llama|mistral|gemma|deepseek|ogm)/i;
 
+export interface ModelCandidate {
+  modelId: string;
+  promptPrice: string | null;
+  completionPrice: string | null;
+  index: number;
+}
+
 export function normalizeModelId(modelId: string): string {
   return modelId.trim().toLowerCase();
 }
 
+function normalizeNeuronPrice(value: unknown): string | null {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value >= 0 ? String(value) : null;
+  }
+  if (typeof value !== "string" || !/^\d+$/.test(value.trim())) return null;
+
+  try {
+    return BigInt(value.trim()).toString();
+  } catch {
+    return null;
+  }
+}
+
+function priceTotal(candidate: ModelCandidate): bigint | null {
+  if (candidate.promptPrice === null || candidate.completionPrice === null) return null;
+  return BigInt(candidate.promptPrice) + BigInt(candidate.completionPrice);
+}
+
+function chatConfidence(modelId: string): number {
+  const normalized = normalizeModelId(modelId);
+  if (normalized.startsWith("ogm-") || normalized.startsWith("0gm-")) return 4;
+  if (normalized.includes("flash")) return 3;
+  if (/(?:chat|instruct|instruction)/i.test(modelId)) return 2;
+  if (CHAT_MODEL_HINT_PATTERN.test(modelId)) return 1;
+  return 0;
+}
+
 /**
  * OpenAI-compatible model-list responses normally contain { data: [{ id }] }.
- * Keep this boundary defensive because providers sometimes include incomplete
- * entries or return a plain object when no models are available.
+ * 0G additionally returns pricing.prompt and pricing.completion as integer
+ * neuron-per-token strings. Keep this boundary defensive because providers
+ * sometimes include incomplete entries or return a plain object.
  */
-export function extractModelIds(listing: unknown): string[] {
+export function extractModelCandidates(listing: unknown): ModelCandidate[] {
   if (!listing || typeof listing !== "object") return [];
 
   const data = (listing as { data?: unknown }).data;
   if (!Array.isArray(data)) return [];
 
   const seen = new Set<string>();
-  const modelIds: string[] = [];
-  for (const entry of data) {
+  const candidates: ModelCandidate[] = [];
+  for (const [index, entry] of data.entries()) {
     const id = typeof entry === "string"
       ? entry
       : entry && typeof entry === "object" && typeof (entry as { id?: unknown }).id === "string"
@@ -31,10 +66,25 @@ export function extractModelIds(listing: unknown): string[] {
     const normalized = normalizeModelId(trimmed);
     if (trimmed && !seen.has(normalized)) {
       seen.add(normalized);
-      modelIds.push(trimmed);
+      const pricing = entry && typeof entry === "object"
+        ? (entry as { pricing?: unknown }).pricing
+        : undefined;
+      const priceRecord = pricing && typeof pricing === "object"
+        ? pricing as { prompt?: unknown; completion?: unknown }
+        : {};
+      candidates.push({
+        modelId: trimmed,
+        promptPrice: normalizeNeuronPrice(priceRecord.prompt),
+        completionPrice: normalizeNeuronPrice(priceRecord.completion),
+        index,
+      });
     }
   }
-  return modelIds;
+  return candidates;
+}
+
+export function extractModelIds(listing: unknown): string[] {
+  return extractModelCandidates(listing).map(({ modelId }) => modelId);
 }
 
 /**
@@ -51,35 +101,66 @@ export function selectAvailableModel(
 }
 
 /**
- * Return the best chat-completion candidates in a deterministic order. 0G's
- * native OGM family is preferred because it is the Router's first-party chat
- * family; other general chat models remain available when a credential grants
- * a different model family instead.
+ * Return price-aware candidates in a deterministic order. Models with a known
+ * text/LLM family and valid price metadata come first, ordered by combined
+ * prompt + completion cost. Unknown but non-specialized priced models are an
+ * explicit fallback, followed by unpriced candidates.
  */
-export function rankAvailableModels(
-  modelIds: string[],
+export function rankModelCandidates(
+  candidates: ModelCandidate[],
   excludedModel?: string,
-): string[] {
+): ModelCandidate[] {
   const excluded = excludedModel ? normalizeModelId(excludedModel) : null;
-  const candidates = modelIds
-    .map((modelId, index) => ({ modelId, index }))
+  const usable = candidates
     .filter(({ modelId }) => {
       const normalized = normalizeModelId(modelId);
       return normalized && normalized !== excluded && !NON_CHAT_MODEL_PATTERN.test(modelId);
     });
 
-  const score = (modelId: string): number => {
-    const normalized = normalizeModelId(modelId);
-    if (normalized.startsWith("ogm-") || normalized.startsWith("0gm-")) return 4;
-    if (normalized.includes("flash")) return 3;
-    if (/(?:chat|instruct|instruction)/i.test(modelId)) return 2;
-    if (CHAT_MODEL_HINT_PATTERN.test(modelId)) return 1;
-    return 0;
+  const group = (candidate: ModelCandidate): number => {
+    const priced = priceTotal(candidate) !== null;
+    const recognizedChatModel = chatConfidence(candidate.modelId) > 0;
+    if (priced && recognizedChatModel) return 0;
+    if (priced) return 1;
+    if (recognizedChatModel) return 2;
+    return 3;
   };
 
-  return candidates
-    .sort((left, right) => score(right.modelId) - score(left.modelId) || left.index - right.index)
-    .map(({ modelId }) => modelId);
+  return usable.sort((left, right) => {
+    const groupDifference = group(left) - group(right);
+    if (groupDifference !== 0) return groupDifference;
+
+    const leftPrice = priceTotal(left);
+    const rightPrice = priceTotal(right);
+    if (leftPrice !== null && rightPrice !== null && leftPrice !== rightPrice) {
+      return leftPrice < rightPrice ? -1 : 1;
+    }
+
+    const confidenceDifference = chatConfidence(right.modelId) - chatConfidence(left.modelId);
+    return confidenceDifference || left.index - right.index;
+  });
+}
+
+export function selectModelCandidate(
+  candidates: ModelCandidate[],
+  excludedModel?: string,
+): ModelCandidate | null {
+  return rankModelCandidates(candidates, excludedModel)[0] ?? null;
+}
+
+export function rankAvailableModels(
+  modelIds: string[],
+  excludedModel?: string,
+): string[] {
+  return rankModelCandidates(
+    modelIds.map((modelId, index) => ({
+      modelId,
+      promptPrice: null,
+      completionPrice: null,
+      index,
+    })),
+    excludedModel,
+  ).map(({ modelId }) => modelId);
 }
 
 function getErrorProperty(error: unknown, property: string): unknown {

@@ -20,10 +20,12 @@ await esbuild.build({
 });
 
 const {
+  extractModelCandidates,
   extractModelIds,
   isModelSelectionError,
   normalizeModelId,
   rankAvailableModels,
+  rankModelCandidates,
   selectAvailableModel,
 } = await import(pathToFileURL(outputFile).href);
 
@@ -80,4 +82,44 @@ test("does not select specialized non-chat models and recognizes provider permis
     isModelSelectionError({ status: 500, code: "upstream_timeout", message: "request timed out" }),
     false,
   );
+});
+
+test("orders priced chat candidates by combined Router token cost", () => {
+  const candidates = extractModelCandidates({
+    data: [
+      {
+        id: "OGM-1.0-35B-A3B",
+        pricing: { prompt: "100", completion: "300" },
+      },
+      {
+        id: "Qwen2.5-7B-Instruct",
+        pricing: { prompt: "20", completion: "30" },
+      },
+      {
+        id: "mystery-model",
+        pricing: { prompt: "1", completion: "1" },
+      },
+      {
+        id: "text-embedding-3-small",
+        pricing: { prompt: "0", completion: "0" },
+      },
+      { id: "Llama-3.1-8B-Instruct" },
+    ],
+  });
+
+  assert.deepEqual(
+    rankModelCandidates(candidates).map(({ modelId }) => modelId),
+    [
+      "Qwen2.5-7B-Instruct",
+      "OGM-1.0-35B-A3B",
+      "mystery-model",
+      "Llama-3.1-8B-Instruct",
+    ],
+  );
+  assert.deepEqual(candidates[1], {
+    modelId: "Qwen2.5-7B-Instruct",
+    promptPrice: "20",
+    completionPrice: "30",
+    index: 1,
+  });
 });

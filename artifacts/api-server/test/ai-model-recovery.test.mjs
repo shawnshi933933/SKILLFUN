@@ -58,12 +58,16 @@ test("retries a rejected model with one of the discovered alternatives", async (
 
   const result = await requestAnalysisWithModelRecovery(
     client,
-    "stale-model",
+    { modelId: "stale-model", promptPrice: null, completionPrice: null },
     "system",
     "user",
   );
 
   assert.deepEqual(attemptedModels, ["stale-model", "OGM-1.0-35B-A3B"]);
-  assert.equal(result.model, "OGM-1.0-35B-A3B");
+  assert.deepEqual(result.selection, {
+    modelId: "OGM-1.0-35B-A3B",
+    promptPrice: null,
+    completionPrice: null,
+  });
   assert.equal(result.text, '{"description":"Ready"}');
 });

@@ -147,6 +147,25 @@ export const indexerCheckpointsTable = pgTable(
 export type IndexerCheckpoint = typeof indexerCheckpointsTable.$inferSelect;
 
 // ---------------------------------------------------------------------------
+// ai_model_selections
+// One durable model choice per 0G Router base URL. The saved model is reused
+// until the Router explicitly reports it is unavailable.
+// ---------------------------------------------------------------------------
+export const aiModelSelectionsTable = pgTable(
+  "ai_model_selections",
+  {
+    routerBaseUrl:   text("router_base_url").primaryKey(),
+    modelId:         text("model_id").notNull(),
+    promptPrice:     text("prompt_price"),
+    completionPrice: text("completion_price"),
+    validatedAt:     timestamp("validated_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt:       timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  }
+);
+
+export type AiModelSelection = typeof aiModelSelectionsTable.$inferSelect;
+
+// ---------------------------------------------------------------------------
 // session
 // Managed at runtime by connect-pg-simple. Keeping its existing shape in the
 // Drizzle schema prevents db:push from treating it as an orphaned table.
