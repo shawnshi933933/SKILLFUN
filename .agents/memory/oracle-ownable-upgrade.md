@@ -1,6 +1,6 @@
 ---
 name: Oracle Ownable Upgrade
-description: SkillFunOracle V3 + new SkillNFT deployed 2026-08-03; owner is user's wallet; contracts are fully wired
+description: SkillFunOracle V3 + SkillNFT UUPS Proxy on 0G Mainnet; Oracle/NFT ownership and backend signer separation
 ---
 
 # Oracle Ownable Upgrade
@@ -10,18 +10,20 @@ description: SkillFunOracle V3 + new SkillNFT deployed 2026-08-03; owner is user
 | Contract | Address |
 |---|---|
 | SkillFunOracle V3 | `0xD01885aE4E9d30B44C73E8f9B8ceA04869e70167` |
-| SkillNFT | `0x390e723bAeE68503bB12DC7a8F1264F1A4A23535` |
+| SkillNFT UUPS Proxy | `0x16221091Fe04BFEFe54Cd02234946c7eFDB37477` |
 | SkillFunVerifierStub | `0x3d1FCb4b625fe38C5fbF0b0186A3a319cc5F0b36` |
 
 ## Key design decisions
 
 **Oracle owner**: `0xC56f7063FD6D199ccc443dbbF4283be602D46343` (user's MetaMask wallet). Signs `setVerifiedClaims` directly via MetaMask from the admin panel.
 
-**Deployer** (`0xbb32…`): NOT an operator. If backend write-oracle is ever needed again, the Oracle owner must call `addOperator(0xbb32…)` via MetaMask.
+**NFT owner**: `0xC56f7063FD6D199ccc443dbbF4283be602D46343`. Ownership was transferred from the deployer wallet in block `42577130`; transaction `0x376299ba252a427d5f5a14c196090b2e4451e01e291f700d117a48ec1cffcefc`.
+
+**Deployer/storage signer** (`0xbb32…`): no longer owns the NFT and is not an Oracle operator. It remains the server-side signer for 0G Storage uploads. If backend write-oracle is ever needed again, the Oracle owner must call `addOperator(0xbb32…)` via MetaMask.
 
 **`setSkillNFT` is now updateable** (removed one-time restriction). Oracle owner can call it again if SkillNFT is redeployed.
 
-**`setOracle` on SkillNFT**: SkillNFT owner (deployer `0xbb32…`) can call `setOracle(address)` to point SkillNFT at a new Oracle without full redeployment.
+**`setOracle` on SkillNFT**: NFT owner (`0xc56f…`) can call `setOracle(address)` to point SkillNFT at a new Oracle without full redeployment.
 
 **Why:** Previous Oracle had immutable `coldWallet`; SkillNFT had immutable `oracle`. Required full redeploy to change either. Both are now mutable with owner-only access.
 
