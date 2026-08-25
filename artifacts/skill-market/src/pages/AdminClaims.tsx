@@ -848,7 +848,7 @@ export default function AdminClaims() {
                   </p>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     These claims have been approved but the on-chain Oracle write has not yet been confirmed.
-                    Connect the deployer wallet and click <span className="text-foreground/70 font-medium">Write Oracle</span> on each highlighted row below.
+                    Connect the Oracle owner or an authorized operator wallet and click <span className="text-foreground/70 font-medium">Write Oracle</span> on each highlighted row below.
                   </p>
                 </div>
               </div>

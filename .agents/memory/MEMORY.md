@@ -4,3 +4,4 @@
 - [SkillNFT V3 UUPS Proxy](skillnft-v3-proxy.md) — V3 proxy at 0x4cEC76bF…; adds minter(); Oracle wiring PENDING (owner 0xC56f70… must call setSkillNFT)
 - [Managed PostgreSQL schema changes](managed-schema-publish.md) — use dev schema push and Replit Publish diff; never add custom production migration hooks.
 - [Create Skill flow](create-skill-flow.md) — validate the Skill source before asking users to prove or choose ownership.
+- [Signer role separation](signer-role-separation.md) — Storage upload keys must never be reusable for NFT or Oracle governance actions.

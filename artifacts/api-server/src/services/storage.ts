@@ -21,6 +21,11 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { logger } from "../lib/logger.js";
+import {
+  assertStorageUploaderIsUploadOnly,
+  getStorageUploaderPrivateKey,
+  getStorageUploaderSignerSource,
+} from "./wallet.js";
 
 // ── Mainnet config ────────────────────────────────────────────────────────────
 
@@ -262,17 +267,13 @@ export async function uploadSkillManifest(
   const { keccak256, toBytes } = await import("viem");
   const fallbackRootHash = keccak256(toBytes(plaintextPayload)) as `0x${string}`;
 
-  const privateKey = process.env.DEPLOYER_PRIVATE_KEY;
-  if (!privateKey) {
-    logger.warn("DEPLOYER_PRIVATE_KEY not set — using local keccak256 hash");
-    return {
-      rootHash: fallbackRootHash,
-      skillUri: buildTokenURI({ skillId, repoUrl, rootHash: fallbackRootHash, meta: manifest, uploaded: false, txSeq: null }),
-      uploaded: false,
-      txSeq: null,
-      aesKey: aesKeyHex,
-    };
+  const privateKey = getStorageUploaderPrivateKey();
+  if (getStorageUploaderSignerSource() === "DEPLOYER_PRIVATE_KEY") {
+    logger.warn(
+      "Storage upload is using legacy DEPLOYER_PRIVATE_KEY fallback; set STORAGE_UPLOADER_PRIVATE_KEY before removing the legacy secret",
+    );
   }
+  await assertStorageUploaderIsUploadOnly();
 
   // Encrypt content with the per-skill key before upload
   const encryptedBytes = encryptContent(plaintextBytes, skillAesKey);
@@ -369,8 +370,13 @@ export async function uploadSkillManifest(
  * @returns rootHash (bytes32 hex) and txSeq, or throws on failure.
  */
 export async function uploadRawFile(filePath: string): Promise<{ rootHash: `0x${string}`; txSeq: number | null }> {
-  const privateKey = process.env.DEPLOYER_PRIVATE_KEY;
-  if (!privateKey) throw new Error("DEPLOYER_PRIVATE_KEY not set");
+  const privateKey = getStorageUploaderPrivateKey();
+  if (getStorageUploaderSignerSource() === "DEPLOYER_PRIVATE_KEY") {
+    logger.warn(
+      "Raw asset upload is using legacy DEPLOYER_PRIVATE_KEY fallback; set STORAGE_UPLOADER_PRIVATE_KEY before removing the legacy secret",
+    );
+  }
+  await assertStorageUploaderIsUploadOnly();
 
   const { ZgFile, StorageNode, Uploader, getFlowContract } = await import("@0gfoundation/0g-storage-ts-sdk");
   const { ethers } = await import("ethers");

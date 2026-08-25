@@ -20,7 +20,7 @@ if (fs.existsSync(envPath)) {
   }
 }
 
-const PRIVATE_KEY  = process.env.DEPLOYER_PRIVATE_KEY;
+const PRIVATE_KEY  = process.env.STORAGE_UPLOADER_PRIVATE_KEY ?? process.env.DEPLOYER_PRIVATE_KEY;
 const EVM_RPC      = process.env.ZEROG_RPC_URL ?? "https://evmrpc.0g.ai";
 const FLOW_CONTRACT = process.env.ZG_FLOW_CONTRACT ?? "0x62D4144dB0F0a6fBBaeb6296c785C71B3D57C526";
 const NODES = (
@@ -30,8 +30,46 @@ const NODES = (
 
 const imgPath = path.resolve(__dirname, "../../../attached_assets/9fe96998ecab6791085e263ffbab848f_1785742916412.png");
 
-if (!PRIVATE_KEY) { console.error("❌ DEPLOYER_PRIVATE_KEY not set"); process.exit(1); }
+if (!PRIVATE_KEY) {
+  console.error("❌ STORAGE_UPLOADER_PRIVATE_KEY not set (legacy DEPLOYER_PRIVATE_KEY fallback is also unavailable)");
+  process.exit(1);
+}
+if (!process.env.STORAGE_UPLOADER_PRIVATE_KEY) {
+  console.warn("⚠️  Using legacy DEPLOYER_PRIVATE_KEY fallback. Set STORAGE_UPLOADER_PRIVATE_KEY before removing it.");
+}
 if (!fs.existsSync(imgPath)) { console.error("❌ Image not found:", imgPath); process.exit(1); }
+
+async function assertUploadOnlySigner(signerAddress) {
+  const { createPublicClient, http } = await import("viem");
+  const addressesPath = path.resolve(__dirname, "../../../packages/abi/src/addresses.json");
+  const addresses = JSON.parse(fs.readFileSync(addressesPath, "utf8"))["16661"];
+  const chain = {
+    id: 16661,
+    name: "0G Mainnet",
+    nativeCurrency: { name: "0G", symbol: "0G", decimals: 18 },
+    rpcUrls: { default: { http: [EVM_RPC] } },
+  };
+  const client = createPublicClient({ chain, transport: http(EVM_RPC) });
+  const nftAbi = [{ type: "function", name: "owner", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] }];
+  const oracleAbi = [
+    { type: "function", name: "owner", stateMutability: "view", inputs: [], outputs: [{ type: "address" }] },
+    { type: "function", name: "operators", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "bool" }] },
+  ];
+  const [nftOwner, oracleOwner, isOperator] = await Promise.all([
+    client.readContract({ address: addresses.SkillNFT, abi: nftAbi, functionName: "owner" }),
+    client.readContract({ address: addresses.SkillFunOracle, abi: oracleAbi, functionName: "owner" }),
+    client.readContract({ address: addresses.SkillFunOracle, abi: oracleAbi, functionName: "operators", args: [signerAddress] }),
+  ]);
+  const signer = signerAddress.toLowerCase();
+  const roles = [
+    String(nftOwner).toLowerCase() === signer ? "SkillNFT owner" : null,
+    String(oracleOwner).toLowerCase() === signer ? "Oracle owner" : null,
+    isOperator ? "Oracle operator" : null,
+  ].filter(Boolean);
+  if (roles.length > 0) {
+    throw new Error(`Refusing upload: Storage signer has governance privilege (${roles.join(", ")})`);
+  }
+}
 
 console.log(`Uploading ${imgPath} (${fs.statSync(imgPath).size} bytes)…`);
 console.log(`Nodes: ${NODES.join(", ")}`);
@@ -53,6 +91,7 @@ try {
 
   const provider    = new ethers.JsonRpcProvider(EVM_RPC);
   const signer      = new ethers.Wallet(PRIVATE_KEY.startsWith("0x") ? PRIVATE_KEY : `0x${PRIVATE_KEY}`, provider);
+  await assertUploadOnlySigner(signer.address);
   const nodeClients = NODES.map(url => new StorageNode(url));
   const flow        = getFlowContract(FLOW_CONTRACT, signer);
   const uploader    = new Uploader(nodeClients, EVM_RPC, flow);

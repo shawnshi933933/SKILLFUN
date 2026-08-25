@@ -2,7 +2,7 @@ import { createPublicClient, http, formatEther, decodeEventLog } from "viem";
 import { ZEROG_MAINNET, SkillNFTV3_ABI as SkillNFT_ABI, SkillFunOracle_ABI, getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
 import { cached, cacheKey, TTL } from "./cache.js";
-import { getWalletClient, getPublicClient } from "./wallet.js";
+import { getAdminWalletClient, getPublicClient } from "./wallet.js";
 
 const CHAIN_ID = 16661;
 
@@ -205,7 +205,7 @@ export async function getMintEventMetadata(
 }
 
 /**
- * Mint a new Skill NFT on-chain using the deployer wallet.
+ * Mint a new Skill NFT on-chain using an explicitly configured admin signer.
  * Calls SkillNFT.registerSkill(repoUrl, skillURI, rootHash, to).
  *
  * @param to  Recipient address.
@@ -221,7 +221,7 @@ export async function mintSkillOnChain(
   basePriceWei: bigint = 0n
 ): Promise<{ tokenId: number; txHash: string }> {
   return rpcCall("mintSkillOnChain", async () => {
-    const walletClient = getWalletClient();
+    const walletClient = getAdminWalletClient();
     const publicCl     = getPublicClient();
 
     const rootHashBytes32: `0x${string}` = rootHash.startsWith("0x")
@@ -290,7 +290,7 @@ export async function mintSkillOnChain(
 }
 
 /**
- * Write Oracle verification on-chain using the deployer private key (server-side).
+ * Write Oracle verification on-chain using an explicitly configured admin signer.
  * Calls SkillFunOracle.setVerifiedClaims([tokenId], [walletAddress]).
  */
 export async function writeOracleVerification(
@@ -298,7 +298,7 @@ export async function writeOracleVerification(
   walletAddress: string
 ): Promise<{ txHash: string }> {
   return rpcCall("writeOracleVerification", async () => {
-    const walletClient = getWalletClient();
+    const walletClient = getAdminWalletClient();
     const publicCl     = getPublicClient();
 
     const txHash = await walletClient.writeContract({

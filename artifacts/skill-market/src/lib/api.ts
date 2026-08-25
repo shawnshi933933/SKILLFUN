@@ -643,9 +643,16 @@ export const adminApi = {
       body: JSON.stringify({ status }),
     }),
 
-  /** Fetch platform config (deployer address, oracle address). */
+  /** Fetch public platform role configuration. */
   getConfig: () =>
-    apiFetch<{ deployerAddress: string; oracleAddress: string }>("/admin/config"),
+    apiFetch<{
+      deployerAddress: string;
+      adminAddress: string;
+      oracleOwnerAddress: string;
+      oracleAddress: string;
+      serverAdminSignerConfigured: boolean;
+      storageUploaderConfigured: boolean;
+    }>("/admin/config"),
 
   /**
    * List every unique tag across ALL skills and bundles (no status/limit filter).

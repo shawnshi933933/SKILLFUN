@@ -225,11 +225,23 @@ router.patch("/claims/:id", authMiddleware("admin:update-claim"), async (req, re
   res.json({ claim: updated });
 });
 
-// GET /api/admin/config — returns platform config visible to the admin UI
+// GET /api/admin/config — returns public addresses/configuration visible to the admin UI
 router.get("/admin/config", (_req, res) => {
+  const adminAddress = (
+    process.env.ADMIN_WALLET_ADDRESS ??
+    process.env.ORACLE_OWNER_ADDRESS ??
+    ""
+  ).toLowerCase();
   res.json({
-    deployerAddress: (process.env.DEPLOYER_ADDRESS ?? "").toLowerCase(),
+    // Legacy response field retained for existing clients.
+    deployerAddress: adminAddress,
+    adminAddress,
+    oracleOwnerAddress: (process.env.ORACLE_OWNER_ADDRESS ?? "").toLowerCase(),
     oracleAddress: "0xD01885aE4E9d30B44C73E8f9B8ceA04869e70167",
+    serverAdminSignerConfigured: Boolean(process.env.ADMIN_PRIVATE_KEY),
+    storageUploaderConfigured: Boolean(
+      process.env.STORAGE_UPLOADER_PRIVATE_KEY || process.env.DEPLOYER_PRIVATE_KEY,
+    ),
   });
 });
 

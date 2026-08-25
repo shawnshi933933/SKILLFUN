@@ -3,6 +3,7 @@ import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { getSkillOnChain, getBalance, getOracleVerifiedOwner } from "../services/chain.js";
 import { invalidate, invalidatePrefix, cacheKey } from "../services/cache.js";
+import { isGovernanceAdminWallet } from "../lib/admin-auth.js";
 
 const router = Router();
 
@@ -51,11 +52,10 @@ router.get("/chain/oracle/:tokenId", async (req, res) => {
   }
 });
 
-// DELETE /api/chain/cache — manual cache invalidation (platform admin wallet required)
-router.delete("/chain/cache", authMiddleware("admin:cache-invalidate"), (req, res) => {
-  const PLATFORM_OWNER = process.env.DEPLOYER_ADDRESS?.toLowerCase();
-  if (!PLATFORM_OWNER || req.walletAddress?.toLowerCase() !== PLATFORM_OWNER) {
-    apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+// DELETE /api/chain/cache — manual cache invalidation (governance admin required)
+router.delete("/chain/cache", authMiddleware("admin:cache-invalidate"), async (req, res) => {
+  if (!isGovernanceAdminWallet(req.walletAddress)) {
+    apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
     return;
   }
 

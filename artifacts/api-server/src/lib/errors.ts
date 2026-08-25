@@ -7,6 +7,7 @@ export const ErrorCode = {
   INVALID_INPUT:      "INVALID_INPUT",
   INVALID_SIGNATURE:  "INVALID_SIGNATURE",
   RPC_ERROR:          "RPC_ERROR",
+  CONFIGURATION:      "CONFIGURATION",
   CONFLICT:           "CONFLICT",
   INTERNAL:           "INTERNAL",
 } as const;
@@ -20,6 +21,7 @@ const STATUS_MAP: Record<ErrorCode, number> = {
   INVALID_INPUT:      400,
   INVALID_SIGNATURE:  401,
   RPC_ERROR:          502,
+  CONFIGURATION:      503,
   CONFLICT:           409,
   INTERNAL:           500,
 };

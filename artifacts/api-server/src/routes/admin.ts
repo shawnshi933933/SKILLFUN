@@ -8,13 +8,10 @@ import { getOnChainOwner, mintSkillOnChain } from "../services/chain.js";
 import { uploadSkillManifest } from "../services/storage.js";
 import { invalidatePrefix, cacheKey } from "../services/cache.js";
 import { logger } from "../lib/logger.js";
-import { isAdminWallet } from "../lib/admin-auth.js";
+import { isAdminWallet, isGovernanceAdminWallet } from "../lib/admin-auth.js";
 import { indexConfirmedSkillMint } from "../services/mint-index.js";
 import { syncMarketplaceTagVocabulary } from "../services/tag-vocabulary.js";
-
-// Used for routes that invoke on-chain txs signed by the deployer key —
-// those remain restricted to the platform deployer wallet only.
-const PLATFORM_OWNER = process.env.DEPLOYER_ADDRESS?.toLowerCase();
+import { isAdminSignerConfigured } from "../services/wallet.js";
 
 const router = Router();
 
@@ -28,8 +25,8 @@ router.post(
   "/admin/claims/:id/complete",
   authMiddleware("admin:complete-claim"),
   async (req, res) => {
-    if (!PLATFORM_OWNER || req.walletAddress?.toLowerCase() !== PLATFORM_OWNER) {
-      apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+    if (!isGovernanceAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
       return;
     }
 
@@ -113,9 +110,9 @@ router.post(
  * POST /api/admin/skills/:id/mint
  *
  * Uploads the skill manifest to 0G Storage, then calls SkillNFT.registerSkill()
- * on-chain using the deployer wallet. Updates the DB with tokenId + skillUri + rootHash.
+ * on-chain using an explicitly configured admin signer. Updates the DB with tokenId + skillUri + rootHash.
  *
- * Security: requires platform-owner EIP-712 signature (admin:mint-skill).
+ * Security: requires a governance-admin EIP-712 signature (admin:mint-skill).
  *
  * Body (optional overrides):
  *   { name?, description?, category?, basePrice?, version?, capabilities? }
@@ -124,8 +121,17 @@ router.post(
   "/admin/skills/:id/mint",
   authMiddleware("admin:mint-skill"),
   async (req, res) => {
-    if (!PLATFORM_OWNER || req.walletAddress?.toLowerCase() !== PLATFORM_OWNER) {
-      apiError(res, ErrorCode.FORBIDDEN, "Platform owner access required");
+    if (!isGovernanceAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
+      return;
+    }
+
+    if (!isAdminSignerConfigured()) {
+      apiError(
+        res,
+        ErrorCode.CONFIGURATION,
+        "Server-side minting is disabled because ADMIN_PRIVATE_KEY is not configured. Use the standard Create Skill self-mint flow, or configure a dedicated admin signer.",
+      );
       return;
     }
 

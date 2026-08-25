@@ -32,6 +32,8 @@ SKILLFUN_VERIFIER_ADDRESS = "0x97F8f4a20d279B58Ebf8a13aB4cE856BbA8bb0f8"
 ZEROG_AI_BASE_URL = "https://router-api.0g.ai"
 API_BASE_URL = "https://skillfun.ai"
 FRONTEND_URL = "https://skillfun.ai"
+ADMIN_WALLET_ADDRESS = "0xc56f7063fd6d199ccc443dbbf4283be602d46343"
+ORACLE_OWNER_ADDRESS = "0xc56f7063fd6d199ccc443dbbf4283be602d46343"
 
 [nix]
 channel = "stable-25_05"
