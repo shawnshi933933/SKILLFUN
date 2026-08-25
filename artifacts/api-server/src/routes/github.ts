@@ -7,10 +7,15 @@
  * Returns:
  *   { found, fileType, rawContent, parsed, githubUrl, warning? }
  */
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
-import { analyzeSkillContent } from "../services/ai.js";
+import { AiResponseFormatError, analyzeSkillContent } from "../services/ai.js";
+import {
+  GitHubManifestFetchError,
+  githubFetchFailureFromStatus,
+  githubUnavailableFromError,
+} from "../services/github-fetch-errors.js";
 import { getMarketplaceTagVocabulary, TagVocabularyUnavailableError } from "../services/tag-vocabulary.js";
 
 const router = Router();
@@ -27,13 +32,17 @@ async function fetchRaw(
   token?: string
 ): Promise<string | null> {
   const url = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${filename}`;
+  let rawFailure: GitHubManifestFetchError | null = null;
   try {
     const res = await fetch(url, {
       signal: AbortSignal.timeout(8_000),
       headers: { "Cache-Control": "no-cache" },
     });
     if (res.status === 200) return await res.text();
-  } catch { /* try API fallback */ }
+    if (res.status !== 404) rawFailure = githubFetchFailureFromStatus(res.status, "raw", res.headers);
+  } catch (error) {
+    rawFailure = githubUnavailableFromError(error, "raw");
+  }
 
   // Private-repo fallback: use GitHub Contents API with OAuth token
   if (token) {
@@ -54,21 +63,14 @@ async function fetchRaw(
           return Buffer.from(data.content.replace(/\n/g, ""), "base64").toString("utf8");
         }
       }
-    } catch { /* ignore */ }
+      if (apiRes.status !== 404) throw githubFetchFailureFromStatus(apiRes.status, "api", apiRes.headers);
+    } catch (error) {
+      if (error instanceof GitHubManifestFetchError) throw error;
+      throw githubUnavailableFromError(error, "api");
+    }
   }
 
-  return null;
-}
-
-async function fetchFile(
-  owner: string,
-  repo: string,
-  filename: string
-): Promise<{ content: string; branch: string } | null> {
-  for (const branch of ["main", "master"]) {
-    const content = await fetchRaw(owner, repo, branch, filename);
-    if (content !== null) return { content, branch };
-  }
+  if (rawFailure) throw rawFailure;
   return null;
 }
 
@@ -153,6 +155,14 @@ interface ParsedRepo {
   subpath:  string | null;   // subdirectory path within the repo
 }
 
+const SKILL_MANIFEST_FILES = ["skillfun.json", "skill.md", "SKILL.md", "Skill.md"] as const;
+type SkillManifestFile = typeof SKILL_MANIFEST_FILES[number];
+
+function isSkillManifestFile(value: unknown): value is SkillManifestFile {
+  return typeof value === "string"
+    && (SKILL_MANIFEST_FILES as readonly string[]).includes(value);
+}
+
 function parseRepoInput(raw: string): ParsedRepo | null {
   // Strip protocol + domain
   const clean = raw
@@ -196,6 +206,131 @@ async function fetchRawBranch(
   return fetchRaw(owner, repo, branch, filepath, token);
 }
 
+interface GitHubManifest {
+  found: boolean;
+  fileType: string | null;
+  rawContent: string | null;
+  parsed: ReturnType<typeof normalise>;
+  githubUrl: string;
+  warning?: string;
+  possiblyPrivate?: boolean;
+}
+
+function respondToManifestFetchError(res: Response, err: unknown): void {
+  if (!(err instanceof GitHubManifestFetchError)) {
+    logger.error({ err }, "github manifest lookup failed unexpectedly");
+    apiError(res, ErrorCode.RPC_ERROR, "GitHub is temporarily unavailable. Please try again later.");
+    return;
+  }
+
+  logger.warn({ kind: err.kind, message: err.message }, "github manifest lookup failed");
+  if (err.kind === "authorization") {
+    apiError(
+      res,
+      ErrorCode.UNAUTHORIZED,
+      "GitHub access expired or lacks repository permission. Reconnect GitHub and try again.",
+      undefined,
+      { possiblyPrivate: true },
+    );
+    return;
+  }
+  if (err.kind === "rate_limited") {
+    apiError(res, ErrorCode.RPC_ERROR, "GitHub is rate limiting manifest checks. Please wait a few minutes and try again.");
+    return;
+  }
+  apiError(res, ErrorCode.RPC_ERROR, "GitHub is temporarily unavailable. Please try again later.");
+}
+
+/**
+ * Fetch the same manifest shape used by the Create Skill screen. This is shared
+ * by the browser GET and the server-side AI route so raw manifest content never
+ * needs to cross the production edge in an AI POST request.
+ */
+export async function getSkillManifest(
+  repoInput: string,
+  token?: string,
+  hasRepoScope = false,
+): Promise<GitHubManifest | null> {
+  const parsed = parseRepoInput(repoInput);
+  if (!parsed) return null;
+
+  const { owner, repo: repoName, branch: explicitBranch, subpath } = parsed;
+  const branches = explicitBranch ? [explicitBranch] : ["main", "master"];
+  const dirs = subpath ? [subpath, ""] : [""];
+  const githubUrl = `https://github.com/${owner}/${repoName}`;
+
+  async function tryFile(
+    filename: string,
+  ): Promise<{ content: string; branch: string; dir: string } | null> {
+    for (const branch of branches) {
+      for (const dir of dirs) {
+        const filepath = dir ? `${dir}/${filename}` : filename;
+        const content = await fetchRawBranch(owner, repoName, branch, filepath, token);
+        if (content !== null) return { content, branch, dir };
+      }
+    }
+    return null;
+  }
+
+  const jsonHit = await tryFile("skillfun.json");
+  if (jsonHit) {
+    const parsedJson = parseSkillFunJson(jsonHit.content);
+    if (parsedJson) {
+      const filepath = jsonHit.dir ? `${jsonHit.dir}/skillfun.json` : "skillfun.json";
+      return {
+        found: true,
+        fileType: "skillfun.json",
+        rawContent: jsonHit.content,
+        parsed: normalise(parsedJson),
+        githubUrl: `https://github.com/${owner}/${repoName}/blob/${jsonHit.branch}/${filepath}`,
+      };
+    }
+  }
+
+  for (const filename of SKILL_MANIFEST_FILES.slice(1)) {
+    const hit = await tryFile(filename);
+    if (hit) {
+      const filepath = hit.dir ? `${hit.dir}/${filename}` : filename;
+      return {
+        found: true,
+        fileType: filename,
+        rawContent: hit.content,
+        parsed: normalise(parseSkillMd(hit.content)),
+        githubUrl: `https://github.com/${owner}/${repoName}/blob/${hit.branch}/${filepath}`,
+      };
+    }
+  }
+
+  let readmeFilename = "README.md";
+  let readmeHit = await tryFile(readmeFilename);
+  if (!readmeHit) {
+    readmeFilename = "readme.md";
+    readmeHit = await tryFile(readmeFilename);
+  }
+  if (readmeHit) {
+    const snippet = readmeHit.content.slice(0, 3000);
+    const filepath = readmeHit.dir ? `${readmeHit.dir}/${readmeFilename}` : readmeFilename;
+    return {
+      found: true,
+      fileType: readmeFilename,
+      rawContent: snippet,
+      parsed: normalise(parseSkillMd(snippet)),
+      githubUrl: `https://github.com/${owner}/${repoName}/blob/${readmeHit.branch}/${filepath}`,
+      warning: "No skillfun.json or skill.md found — using README.md. Add a skillfun.json for best results.",
+    };
+  }
+
+  return {
+    found: false,
+    fileType: null,
+    rawContent: null,
+    parsed: normalise({}),
+    githubUrl,
+    warning: "No skill manifest found. Fill in the form manually and add a skillfun.json to your repo.",
+    possiblyPrivate: !token || !hasRepoScope,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Route
 // ---------------------------------------------------------------------------
@@ -208,105 +343,24 @@ router.get("/github/skill-manifest", async (req, res) => {
     return;
   }
 
-  const parsed = parseRepoInput(repo);
-  if (!parsed) {
+  const token: string | undefined = req.session?.githubToken;
+  let manifest: GitHubManifest | null;
+  try {
+    manifest = await getSkillManifest(
+      repo,
+      token,
+      req.session?.githubTokenHasRepoScope ?? false,
+    );
+  } catch (err) {
+    respondToManifestFetchError(res, err);
+    return;
+  }
+  if (!manifest) {
     apiError(res, ErrorCode.INVALID_INPUT, "Could not parse owner/repo from input");
     return;
   }
 
-  const { owner, repo: repoName, branch: explicitBranch, subpath } = parsed;
-
-  // Optional GitHub OAuth token from session — enables private-repo access
-  const token: string | undefined = req.session?.githubToken;
-
-  logger.debug({ owner, repo: repoName, subpath, hasToken: !!token }, "fetching skill manifest from GitHub");
-
-  // Branches to try (explicit branch takes priority)
-  const branches = explicitBranch ? [explicitBranch] : ["main", "master"];
-
-  // Build search paths: subdir first, then root
-  // Case variants — GitHub raw is case-sensitive
-  const skillFiles = ["skillfun.json", "skill.md", "SKILL.md", "Skill.md"] as const;
-  const readmeFiles = ["README.md", "readme.md"] as const;
-
-  // Helper: try a filename across all candidate branches, optionally with subpath prefix
-  async function tryFile(
-    filename: string,
-    dirs: string[]
-  ): Promise<{ content: string; branch: string; dir: string } | null> {
-    for (const branch of branches) {
-      for (const dir of dirs) {
-        const filepath = dir ? `${dir}/${filename}` : filename;
-        const content = await fetchRawBranch(owner, repoName, branch, filepath, token);
-        if (content !== null) return { content, branch, dir };
-      }
-    }
-    return null;
-  }
-
-  const dirs = subpath ? [subpath, ""] : [""];
-
-  // 1. skillfun.json
-  let hit = await tryFile("skillfun.json", dirs);
-  if (hit) {
-    const parsedJson = parseSkillFunJson(hit.content);
-    if (parsedJson) {
-      const filepath = hit.dir ? `${hit.dir}/skillfun.json` : "skillfun.json";
-      res.json({
-        found:      true,
-        fileType:   "skillfun.json",
-        rawContent: hit.content,
-        parsed:     normalise(parsedJson),
-        githubUrl:  `https://github.com/${owner}/${repoName}/blob/${hit.branch}/${filepath}`,
-      });
-      return;
-    }
-  }
-
-  // 2. skill.md / SKILL.md (case variants)
-  for (const fname of ["skill.md", "SKILL.md", "Skill.md"] as const) {
-    hit = await tryFile(fname, dirs);
-    if (hit) {
-      const filepath = hit.dir ? `${hit.dir}/${fname}` : fname;
-      res.json({
-        found:      true,
-        fileType:   fname,
-        rawContent: hit.content,
-        parsed:     normalise(parseSkillMd(hit.content)),
-        githubUrl:  `https://github.com/${owner}/${repoName}/blob/${hit.branch}/${filepath}`,
-      });
-      return;
-    }
-  }
-
-  // 3. README.md (subdir first, then root)
-  hit = await tryFile("README.md", dirs);
-  if (hit) {
-    const snippet  = hit.content.slice(0, 3000);
-    const filepath = hit.dir ? `${hit.dir}/README.md` : "README.md";
-    res.json({
-      found:      true,
-      fileType:   "README.md",
-      rawContent: snippet,
-      parsed:     normalise(parseSkillMd(snippet)),
-      githubUrl:  `https://github.com/${owner}/${repoName}/blob/${hit.branch}/${filepath}`,
-      warning:    "No skillfun.json or skill.md found — using README.md. Add a skillfun.json for best results.",
-    });
-    return;
-  }
-
-  // 4. Not found — detect whether repo might be private (no token, or token missing repo scope)
-  const hasRepoScope = req.session?.githubTokenHasRepoScope ?? false;
-  const possiblyPrivate = !token || !hasRepoScope;
-  res.json({
-    found:           false,
-    fileType:        null,
-    rawContent:      null,
-    parsed:          {},
-    githubUrl:       `https://github.com/${owner}/${repoName}`,
-    warning:         "No skill manifest found. Fill in the form manually and add a skillfun.json to your repo.",
-    possiblyPrivate,
-  });
+  res.json(manifest);
 });
 
 // ---------------------------------------------------------------------------
@@ -340,12 +394,12 @@ function allowAiRequest(ip: string): boolean {
 
 // ---------------------------------------------------------------------------
 // POST /api/github/ai-analyze
-// Body: { rawContent: string; fileType: string; repoUrl: string }
+// Body: { repo: string; fileType: string }
 // Returns: { description, capabilities, tags, instructions }
 //
 // Protected by:
 //   • Per-IP rate limit (10 req / 10 min)
-//   • rawContent capped at 50 KB before forwarding to AI
+//   • Raw manifest is fetched server-side after the browser submits only a repo reference
 // ---------------------------------------------------------------------------
 
 const MAX_RAW_BYTES = 50_000; // 50 KB hard cap
@@ -362,31 +416,65 @@ router.post("/github/ai-analyze", async (req, res) => {
   }
 
   // ── Input validation ──────────────────────────────────────────────────────
-  const { rawContent, fileType, repoUrl } = req.body as {
-    rawContent?: string;
-    fileType?:   string;
-    repoUrl?:    string;
-  };
+  const requestBody = req.body as Record<string, unknown>;
+  const { repo, fileType } = requestBody;
 
-  if (!rawContent || typeof rawContent !== "string") {
-    apiError(res, ErrorCode.INVALID_INPUT, "rawContent is required");
+  if (Object.hasOwn(requestBody, "rawContent")) {
+    apiError(
+      res,
+      ErrorCode.INVALID_INPUT,
+      "Send the repository reference only; raw Skill content is not accepted for AI analysis.",
+    );
     return;
   }
-  if (!fileType || typeof fileType !== "string") {
-    apiError(res, ErrorCode.INVALID_INPUT, "fileType is required");
+
+  if (!repo || typeof repo !== "string" || !repo.includes("/")) {
+    apiError(res, ErrorCode.INVALID_INPUT, "repo must be in 'owner/repo' format");
     return;
   }
-  const isSkillManifest =
-    fileType === "skillfun.json"
-    || fileType === "skill.md"
-    || fileType === "SKILL.md"
-    || fileType === "Skill.md";
-  if (!isSkillManifest) {
+  if (!isSkillManifestFile(fileType)) {
     apiError(
       res,
       ErrorCode.INVALID_INPUT,
       "AI analysis requires skillfun.json or skill.md; README.md fallback is not supported",
     );
+    return;
+  }
+
+  // Fetch the verified manifest server-side. This avoids sending raw Skill
+  // content through production edge filters, while retaining private-repo
+  // access from the user's GitHub session.
+  let manifest: GitHubManifest | null;
+  try {
+    manifest = await getSkillManifest(
+      repo,
+      req.session?.githubToken,
+      req.session?.githubTokenHasRepoScope ?? false,
+    );
+  } catch (err) {
+    respondToManifestFetchError(res, err);
+    return;
+  }
+  if (!manifest) {
+    apiError(res, ErrorCode.INVALID_INPUT, "Could not parse owner/repo from input");
+    return;
+  }
+  if (!manifest.found || !manifest.rawContent || !isSkillManifestFile(manifest.fileType)) {
+    if (manifest.possiblyPrivate) {
+      apiError(
+        res,
+        ErrorCode.UNAUTHORIZED,
+        "GitHub access is needed to re-read this private Skill manifest. Reconnect GitHub and try again.",
+        undefined,
+        { possiblyPrivate: true },
+      );
+      return;
+    }
+    apiError(res, ErrorCode.NOT_FOUND, "A supported skill.md or skillfun.json is required for AI analysis");
+    return;
+  }
+  if (manifest.fileType !== fileType) {
+    apiError(res, ErrorCode.CONFLICT, "The skill manifest changed. Refresh the repository and try AI analysis again.");
     return;
   }
 
@@ -406,16 +494,19 @@ router.post("/github/ai-analyze", async (req, res) => {
   // ── Call AI service ───────────────────────────────────────────────────────
   try {
     const result = await analyzeSkillContent(
-      rawContent.slice(0, MAX_RAW_BYTES), // enforce cap server-side too
-      fileType,
-      typeof repoUrl === "string" ? repoUrl : "unknown",
+      manifest.rawContent.slice(0, MAX_RAW_BYTES), // enforce cap server-side too
+      manifest.fileType,
+      repo,
       existingDbTags
     );
     res.json(result);
   } catch (err) {
-    // Log full error server-side; return a generic message to the client
-    logger.error({ err, ip, fileType }, "ai-analyze: upstream AI call failed");
-    apiError(res, ErrorCode.INTERNAL, "AI analysis failed — please try again later");
+    logger.error({ err, ip, fileType, repo }, "ai-analyze: upstream AI call failed");
+    if (err instanceof AiResponseFormatError) {
+      apiError(res, ErrorCode.INTERNAL, "AI returned an incomplete analysis. Please try again.", 422);
+      return;
+    }
+    apiError(res, ErrorCode.RPC_ERROR, "AI service is temporarily unavailable. Please try again later.");
   }
 });
 

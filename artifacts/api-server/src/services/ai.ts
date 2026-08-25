@@ -10,6 +10,12 @@
  */
 import OpenAI from "openai";
 import { logger } from "../lib/logger.js";
+import {
+  AiResponseFormatError,
+  parseSkillAnalysisResponse,
+} from "./ai-response.js";
+
+export { AiResponseFormatError } from "./ai-response.js";
 
 function buildClient(): OpenAI {
   // Normalise: strip trailing slash, then ensure the path ends with /v1
@@ -87,34 +93,21 @@ ${dbSection}
 - instructions: 2–4 sentences, agent-facing, action-oriented; describe when to invoke this skill and any required parameters`;
 }
 
-/**
- * Extract the first syntactically complete JSON object from a string.
- * More robust than a greedy regex when the model appends prose after the JSON block.
- */
-function extractFirstJson(text: string): Record<string, unknown> | null {
-  const start = text.indexOf("{");
-  if (start === -1) return null;
-
-  let depth = 0;
-  let inString = false;
-  let escape = false;
-
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i];
-    if (escape)              { escape = false; continue; }
-    if (ch === "\\" && inString) { escape = true;  continue; }
-    if (ch === '"')          { inString = !inString; continue; }
-    if (inString)            continue;
-    if (ch === "{")          depth++;
-    if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        try { return JSON.parse(text.slice(start, i + 1)) as Record<string, unknown>; }
-        catch { return null; }
-      }
-    }
-  }
-  return null;
+async function requestAnalysis(
+  client: OpenAI,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<string> {
+  const completion = await client.chat.completions.create({
+    model,
+    max_tokens: 8192,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+  });
+  return completion.choices[0]?.message?.content ?? "";
 }
 
 export async function analyzeSkillContent(
@@ -130,34 +123,29 @@ export async function analyzeSkillContent(
 
   logger.info({ repoUrl, fileType, chars: truncated.length, model, existingTagCount: existingDbTags.length }, "ai: analyzing skill content via 0G Router");
 
-  const completion = await client.chat.completions.create({
+  const systemPrompt = buildSystemPrompt(existingDbTags);
+  const userPrompt = `Analyze this skill file (${fileType}) from the repo "${repoUrl}":\n\n${truncated}`;
+  const text = await requestAnalysis(client, model, systemPrompt, userPrompt);
+  const parsed = parseSkillAnalysisResponse(text);
+  if (parsed) return parsed;
+
+  logger.warn(
+    { responseChars: text.length, model, repoUrl },
+    "ai: response did not include a complete Skill analysis object; retrying with strict JSON instruction",
+  );
+
+  const retryText = await requestAnalysis(
+    client,
     model,
-    max_tokens: 8192,
-    messages: [
-      { role: "system", content: buildSystemPrompt(existingDbTags) },
-      {
-        role:    "user",
-        content: `Analyze this skill file (${fileType}) from the repo "${repoUrl}":\n\n${truncated}`,
-      },
-    ],
-  });
+    `${systemPrompt}\n\nCRITICAL: Begin with { and return only one JSON object. Do not include thinking, a preamble, Markdown fences, or any explanation.`,
+    userPrompt,
+  );
+  const retryParsed = parseSkillAnalysisResponse(retryText);
+  if (retryParsed) return retryParsed;
 
-  const text = completion.choices[0]?.message?.content ?? "";
-
-  const parsed = extractFirstJson(text);
-  if (!parsed) {
-    logger.warn({ text: text.slice(0, 500) }, "ai: failed to extract JSON from response");
-    throw new Error(`AI returned unparseable response: ${text.slice(0, 200)}`);
-  }
-
-  // Enforce max 5 tags
-  const rawTags: string[] = Array.isArray(parsed.tags) ? (parsed.tags as string[]).filter(Boolean) : [];
-  const tags = rawTags.slice(0, 5);
-
-  return {
-    description:  typeof parsed.description  === "string" ? parsed.description.trim()  : "",
-    capabilities: Array.isArray(parsed.capabilities) ? (parsed.capabilities as string[]).filter(Boolean).slice(0, 8) : [],
-    tags,
-    instructions: typeof parsed.instructions === "string" ? parsed.instructions.trim() : "",
-  };
+  logger.warn(
+    { responseChars: retryText.length, model, repoUrl },
+    "ai: strict JSON retry did not include a complete Skill analysis object",
+  );
+  throw new AiResponseFormatError();
 }

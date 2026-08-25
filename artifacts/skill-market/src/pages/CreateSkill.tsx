@@ -257,18 +257,17 @@ export default function CreateSkill() {
   // which always receives the LATEST state — even if the user edited fields
   // while the async AI call was in-flight.
   //
-  // Accepts optional rawContent/fileType so it can be called from handleRepoUrlBlur
-  // (where we already have the content in local variables, before React updates gh state).
-
-  const analyzeWithAi = async (rawContent?: string, fileType?: string) => {
-    const content = rawContent ?? gh.rawContent;
-    const type    = fileType    ?? gh.fileType;
+  // The browser sends only the verified repository reference; the API fetches
+  // the manifest server-side so production edge filters never inspect raw skill
+  // content in this POST request.
+  const analyzeWithAi = async () => {
+    const type = gh.fileType;
     const isSkillManifest =
       type === "skillfun.json"
       || type === "skill.md"
       || type === "SKILL.md"
       || type === "Skill.md";
-    if (!content || !isSkillManifest) {
+    if (!gh.rawContent || !isSkillManifest) {
       setAiStatus("idle");
       return;
     }
@@ -276,9 +275,8 @@ export default function CreateSkill() {
 
     try {
       const result = await githubApi.aiAnalyze({
-        rawContent: content,
-        fileType:   type,
-        repoUrl:    fs.data.repoUrl,
+        repo:     fs.data.repoUrl,
+        fileType: type,
       });
 
       setFs((s) => {
@@ -311,11 +309,12 @@ export default function CreateSkill() {
     } catch (err) {
       console.error("[AI Analyze]", err);
       setAiStatus("error");
-      // Show generic message to user; full error already logged by backend
       toast({
         variant:     "destructive",
         title:       "AI analysis failed",
-        description: "Could not analyze the skill file. Please try again or fill in the form manually.",
+        description: err instanceof Error
+          ? err.message
+          : "Could not analyze the skill file. Please try again or fill in the form manually.",
       });
     }
   };

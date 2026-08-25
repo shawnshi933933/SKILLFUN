@@ -219,8 +219,8 @@ export const githubApi = {
       `/github/skill-manifest?repo=${encodeURIComponent(repo)}`
     ),
 
-  /** Analyze raw skill.md content with AI to extract structured metadata. */
-  aiAnalyze: (body: { rawContent: string; fileType: string; repoUrl: string }) =>
+  /** Analyze a server-fetched, verified Skill manifest with AI. */
+  aiAnalyze: (body: { repo: string; fileType: string }) =>
     apiFetch<AiAnalyzeResult>("/github/ai-analyze", {
       method: "POST",
       body:   JSON.stringify(body),
