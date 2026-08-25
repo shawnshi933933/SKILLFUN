@@ -10,7 +10,11 @@
 import { Router, type Response } from "express";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
-import { AiResponseFormatError, analyzeSkillContent } from "../services/ai.js";
+import {
+  AiModelUnavailableError,
+  AiResponseFormatError,
+  analyzeSkillContent,
+} from "../services/ai.js";
 import {
   GitHubManifestFetchError,
   githubFetchFailureFromStatus,
@@ -502,6 +506,14 @@ router.post("/github/ai-analyze", async (req, res) => {
     res.json(result);
   } catch (err) {
     logger.error({ err, ip, fileType, repo }, "ai-analyze: upstream AI call failed");
+    if (err instanceof AiModelUnavailableError) {
+      apiError(
+        res,
+        ErrorCode.CONFIGURATION,
+        "AI model configuration is unavailable. Please try again shortly.",
+      );
+      return;
+    }
     if (err instanceof AiResponseFormatError) {
       apiError(res, ErrorCode.INTERNAL, "AI returned an incomplete analysis. Please try again.", 422);
       return;

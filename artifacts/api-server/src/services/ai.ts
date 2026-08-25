@@ -4,7 +4,7 @@
  *
  * Base URL : ZEROG_AI_BASE_URL   (default: https://router-api.0g.ai/v1)
  * API key  : ZEROG_AI_API_KEY
- * Model    : ZEROG_AI_MODEL      (default: 0gm-1.0-35b-a3b)
+ * Model    : ZEROG_AI_MODEL      (optional preferred model; otherwise discovered from /models)
  *
  * Docs: https://docs.0g.ai/developer-hub/building-on-0g/compute-network/router/quickstart
  */
@@ -14,18 +14,166 @@ import {
   AiResponseFormatError,
   parseSkillAnalysisResponse,
 } from "./ai-response.js";
+import {
+  extractModelIds,
+  isModelSelectionError,
+  rankAvailableModels,
+  selectAvailableModel,
+} from "./ai-models.js";
 
 export { AiResponseFormatError } from "./ai-response.js";
 
-function buildClient(): OpenAI {
-  // Normalise: strip trailing slash, then ensure the path ends with /v1
-  const raw     = (process.env.ZEROG_AI_BASE_URL ?? "https://router-api.0g.ai/v1").replace(/\/+$/, "");
-  const baseURL = raw.endsWith("/v1") ? raw : `${raw}/v1`;
-  const apiKey  = process.env.ZEROG_AI_API_KEY  ?? "missing";
-  return new OpenAI({ baseURL, apiKey });
+const MODEL_DISCOVERY_TTL_MS = 5 * 60 * 1_000;
+const MAX_MODEL_PERMISSION_ATTEMPTS = 6;
+interface ModelDiscoveryCache {
+  baseURL: string;
+  modelIds: string[];
+  expiresAt: number;
 }
 
-const DEFAULT_MODEL = "0gm-1.0-35b-a3b-sia";
+let modelDiscoveryCache: ModelDiscoveryCache | null = null;
+let selectedModelCache: { baseURL: string; model: string; expiresAt: number } | null = null;
+
+export class AiModelUnavailableError extends Error {
+  constructor(message = "No chat-capable AI model is available from the 0G Router") {
+    super(message);
+    this.name = "AiModelUnavailableError";
+  }
+}
+
+function getBaseURL(): string {
+  const raw = (process.env.ZEROG_AI_BASE_URL ?? "https://router-api.0g.ai/v1").replace(/\/+$/, "");
+  return raw.endsWith("/v1") ? raw : `${raw}/v1`;
+}
+
+function buildClient(): OpenAI {
+  const apiKey = process.env.ZEROG_AI_API_KEY ?? "missing";
+  return new OpenAI({ baseURL: getBaseURL(), apiKey });
+}
+
+function summarizeProviderError(error: unknown): Record<string, unknown> {
+  if (!error || typeof error !== "object") {
+    return { message: String(error) };
+  }
+  const candidate = error as Record<string, unknown>;
+  return {
+    status: typeof candidate.status === "number" ? candidate.status : undefined,
+    code: typeof candidate.code === "string" ? candidate.code : undefined,
+    message: error instanceof Error ? error.message : undefined,
+  };
+}
+
+async function discoverAvailableModels(
+  client: OpenAI,
+  forceRefresh = false,
+): Promise<string[]> {
+  const baseURL = getBaseURL();
+  const now = Date.now();
+  const cached = modelDiscoveryCache;
+
+  if (!forceRefresh && cached && cached.baseURL === baseURL && cached.expiresAt > now) {
+    return cached.modelIds;
+  }
+
+  let listing: unknown;
+  try {
+    listing = await client.models.list();
+  } catch (error) {
+    logger.error(
+      summarizeProviderError(error),
+      "ai: 0G Router model discovery failed",
+    );
+    throw new AiModelUnavailableError(
+      "Could not discover an allowed 0G AI model. Check the Router API configuration and try again.",
+    );
+  }
+
+  const modelIds = extractModelIds(listing);
+  modelDiscoveryCache = {
+    baseURL,
+    modelIds,
+    expiresAt: now + MODEL_DISCOVERY_TTL_MS,
+  };
+  logger.info({ modelCount: modelIds.length }, "ai: discovered available 0G Router models");
+
+  if (!selectAvailableModel(modelIds)) {
+    throw new AiModelUnavailableError();
+  }
+  return modelIds;
+}
+
+function cacheSelectedModel(model: string): void {
+  selectedModelCache = {
+    baseURL: getBaseURL(),
+    model,
+    expiresAt: Date.now() + MODEL_DISCOVERY_TTL_MS,
+  };
+}
+
+async function resolveInitialModel(client: OpenAI, explicitModel: string | null): Promise<string> {
+  if (explicitModel) return explicitModel;
+
+  const now = Date.now();
+  const cached = selectedModelCache;
+  if (cached && cached.baseURL === getBaseURL() && cached.expiresAt > now) {
+    return cached.model;
+  }
+
+  const model = selectAvailableModel(await discoverAvailableModels(client));
+  if (!model) throw new AiModelUnavailableError();
+  return model;
+}
+
+export async function requestAnalysisWithModelRecovery(
+  client: OpenAI,
+  preferredModel: string,
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<{ text: string; model: string }> {
+  try {
+    return {
+      text: await requestAnalysis(client, preferredModel, systemPrompt, userPrompt),
+      model: preferredModel,
+    };
+  } catch (error) {
+    if (!isModelSelectionError(error)) throw error;
+
+    selectedModelCache = null;
+    const candidates = rankAvailableModels(
+      await discoverAvailableModels(client, true),
+      preferredModel,
+    ).slice(0, MAX_MODEL_PERMISSION_ATTEMPTS - 1);
+    if (candidates.length === 0) {
+      throw new AiModelUnavailableError(
+        `Configured AI model "${preferredModel}" is not allowed by the 0G Router, and no alternative model was advertised.`,
+      );
+    }
+
+    logger.warn(
+      { requestedModel: preferredModel, candidateCount: candidates.length },
+      "ai: selected 0G model was rejected; probing discovered alternatives",
+    );
+    for (const fallbackModel of candidates) {
+      try {
+        const text = await requestAnalysis(client, fallbackModel, systemPrompt, userPrompt);
+        cacheSelectedModel(fallbackModel);
+        logger.info({ model: fallbackModel }, "ai: selected allowed 0G Router model");
+        return { text, model: fallbackModel };
+      } catch (fallbackError) {
+        if (!isModelSelectionError(fallbackError)) throw fallbackError;
+      }
+    }
+
+    throw new AiModelUnavailableError(
+      "No discovered 0G AI model is allowed by the Router credential.",
+    );
+  }
+}
+
+function configuredModel(): string | null {
+  const value = process.env.ZEROG_AI_MODEL?.trim();
+  return value || null;
+}
 
 export interface SkillAnalysis {
   description:  string;
@@ -118,33 +266,49 @@ export async function analyzeSkillContent(
   existingDbTags: string[] = []
 ): Promise<SkillAnalysis> {
   const client = buildClient();
-  const model  = process.env.ZEROG_AI_MODEL ?? DEFAULT_MODEL;
+  const configured = configuredModel();
+  const model = await resolveInitialModel(client, configured);
   const truncated = rawContent.slice(0, 8_000);
 
   logger.info({ repoUrl, fileType, chars: truncated.length, model, existingTagCount: existingDbTags.length }, "ai: analyzing skill content via 0G Router");
 
   const systemPrompt = buildSystemPrompt(existingDbTags);
   const userPrompt = `Analyze this skill file (${fileType}) from the repo "${repoUrl}":\n\n${truncated}`;
-  const text = await requestAnalysis(client, model, systemPrompt, userPrompt);
+  const firstRequest = await requestAnalysisWithModelRecovery(
+    client,
+    model,
+    systemPrompt,
+    userPrompt,
+  );
+  const activeModel = firstRequest.model;
+  const text = firstRequest.text;
   const parsed = parseSkillAnalysisResponse(text);
-  if (parsed) return parsed;
+  if (parsed) {
+    if (!configured) cacheSelectedModel(activeModel);
+    return parsed;
+  }
 
   logger.warn(
-    { responseChars: text.length, model, repoUrl },
+    { responseChars: text.length, model: activeModel, repoUrl },
     "ai: response did not include a complete Skill analysis object; retrying with strict JSON instruction",
   );
 
-  const retryText = await requestAnalysis(
+  const retryRequest = await requestAnalysisWithModelRecovery(
     client,
-    model,
+    activeModel,
     `${systemPrompt}\n\nCRITICAL: Begin with { and return only one JSON object. Do not include thinking, a preamble, Markdown fences, or any explanation.`,
     userPrompt,
   );
+  const retryModel = retryRequest.model;
+  const retryText = retryRequest.text;
   const retryParsed = parseSkillAnalysisResponse(retryText);
-  if (retryParsed) return retryParsed;
+  if (retryParsed) {
+    if (!configured) cacheSelectedModel(retryModel);
+    return retryParsed;
+  }
 
   logger.warn(
-    { responseChars: retryText.length, model, repoUrl },
+    { responseChars: retryText.length, model: retryModel, repoUrl },
     "ai: strict JSON retry did not include a complete Skill analysis object",
   );
   throw new AiResponseFormatError();

@@ -8,7 +8,7 @@
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:ai": "node --test test/ai-parser.test.mjs"
+    "test:ai": "node --test test/ai-parser.test.mjs test/ai-models.test.mjs test/ai-model-recovery.test.mjs"
   },
   "dependencies": {
     "@0gfoundation/0g-storage-ts-sdk": "^1.2.10",
