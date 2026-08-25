@@ -6,3 +6,4 @@
 - [Create Skill flow](create-skill-flow.md) — validate the Skill source before asking users to prove or choose ownership.
 - [Manifest analysis transport](manifest-analysis-transport.md) — raw Skill files must stay server-side during AI analysis; production edge filters can reject their POST bodies.
 - [Signer role separation](signer-role-separation.md) — Storage upload keys must never be reusable for NFT or Oracle governance actions.
+- [0G Router model permissions](0g-router-model-permissions.md) — `/models` is a public catalog; verify access with bounded completion probes and cache only successful models.
