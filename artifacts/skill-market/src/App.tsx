@@ -32,6 +32,9 @@ const queryClient = new QueryClient({
     queries: {
       retry: 1,
       refetchOnWindowFocus: false,
+      // React Query defaults to this behavior, but spell it out because the
+      // app has several live queries and inactive tabs must not keep polling.
+      refetchIntervalInBackground: false,
     },
   },
 });

@@ -130,6 +130,11 @@ export default function Market() {
     bundles.forEach(b => b.tags.forEach(t => counts.set(t, (counts.get(t) ?? 0) + 1)));
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([t]) => t);
   }, [bundles]);
+  // Query results may get a new array identity after a background refresh even
+  // when the visible tags have not changed. The string keys keep measurement
+  // effects tied to actual tag-content changes instead.
+  const allTagsKey = allTags.join("\u0001");
+  const allBundleTagsKey = allBundleTags.join("\u0001");
 
   // Tag cloud collapse state
   const [showAllTags,        setShowAllTags]        = useState(false);
@@ -141,6 +146,8 @@ export default function Market() {
   const [bundleTwoRowHeight, setBundleTwoRowHeight] = useState(58);
   const tagCloudRef        = useRef<HTMLDivElement>(null);
   const bundleTagCloudRef  = useRef<HTMLDivElement>(null);
+  const tagCloudMeasurementRef = useRef({ height: 58, overflow: false });
+  const bundleTagCloudMeasurementRef = useRef({ height: 58, overflow: false });
 
   // Measure actual 2-row height using the first rendered tag button, then
   // watch for container-width changes via ResizeObserver so the clamp stays
@@ -148,42 +155,80 @@ export default function Market() {
   useLayoutEffect(() => {
     const el = tagCloudRef.current;
     if (!el) return;
+
+    let frameId: number | undefined;
     function measure() {
-      const firstTag = el!.querySelector<HTMLElement>("[data-tag-btn]");
-      if (!firstTag) return;
-      const h   = firstTag.offsetHeight;
-      const GAP = 6; // gap-1.5 = 6px
-      const limit = h * 2 + GAP;
-      setTwoRowHeight(limit);
-      setTagsOverflow(el!.scrollHeight > limit + 2);
+      if (frameId !== undefined) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = undefined;
+        const firstTag = el.querySelector<HTMLElement>("[data-tag-btn]");
+        if (!firstTag) return;
+        const h = firstTag.offsetHeight;
+        const GAP = 6; // gap-1.5 = 6px
+        const height = h * 2 + GAP;
+        const overflow = el.scrollHeight > height + 2;
+        const previous = tagCloudMeasurementRef.current;
+
+        if (previous.height !== height) {
+          previous.height = height;
+          setTwoRowHeight(height);
+        }
+        if (previous.overflow !== overflow) {
+          previous.overflow = overflow;
+          setTagsOverflow(overflow);
+        }
+      });
     }
+
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (frameId !== undefined) window.cancelAnimationFrame(frameId);
+    };
   // Re-run when the Skills tab remounts, its tag list changes, or the cloud is
   // collapsed again (showAllTags→false). The tab dependency is essential because
   // switching away unmounts the ref without changing the tag list.
-  }, [tab, allTags, showAllTags]);
+  }, [tab, allTagsKey, showAllTags]);
 
   useLayoutEffect(() => {
     const el = bundleTagCloudRef.current;
     if (!el) return;
+
+    let frameId: number | undefined;
     function measure() {
-      const firstTag = el!.querySelector<HTMLElement>("[data-tag-btn]");
-      if (!firstTag) return;
-      const h   = firstTag.offsetHeight;
-      const GAP = 6;
-      const limit = h * 2 + GAP;
-      setBundleTwoRowHeight(limit);
-      setBundleTagsOverflow(el!.scrollHeight > limit + 2);
+      if (frameId !== undefined) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = undefined;
+        const firstTag = el.querySelector<HTMLElement>("[data-tag-btn]");
+        if (!firstTag) return;
+        const h = firstTag.offsetHeight;
+        const GAP = 6;
+        const height = h * 2 + GAP;
+        const overflow = el.scrollHeight > height + 2;
+        const previous = bundleTagCloudMeasurementRef.current;
+
+        if (previous.height !== height) {
+          previous.height = height;
+          setBundleTwoRowHeight(height);
+        }
+        if (previous.overflow !== overflow) {
+          previous.overflow = overflow;
+          setBundleTagsOverflow(overflow);
+        }
+      });
     }
+
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (frameId !== undefined) window.cancelAnimationFrame(frameId);
+    };
   // Keep the Bundle cloud in sync with the same tab-remount lifecycle.
-  }, [tab, allBundleTags, showAllBundleTags]);
+  }, [tab, allBundleTagsKey, showAllBundleTags]);
 
   // Pagination
   const PAGE_SIZE = 100;
@@ -195,8 +240,12 @@ export default function Market() {
   const selectedTagsKey = useMemo(() => [...selectedTags].sort().join(","), [selectedTags]);
 
   // Reset pages when filters / sort change
-  useEffect(() => { setSkillPage(1); },  [search, selectedTagsKey, sortKey, sortDir, encryptedOnly]);
-  useEffect(() => { setBundlePage(1); }, [search, selectedTagsKey, sortKey, sortDir]);
+  useEffect(() => {
+    setSkillPage((page) => page === 1 ? page : 1);
+  }, [search, selectedTagsKey, sortKey, sortDir, encryptedOnly]);
+  useEffect(() => {
+    setBundlePage((page) => page === 1 ? page : 1);
+  }, [search, selectedTagsKey, sortKey, sortDir]);
 
   function toggleTag(tag: string) {
     setSelectedTags((prev) => {
@@ -255,8 +304,12 @@ export default function Market() {
 
   // Clamp current page when filtered data shrinks (e.g. user adds a tag filter
   // while on page 3 and the result set now only spans 1 page).
-  useEffect(() => { setSkillPage(p  => Math.min(p, skillTotalPages));  }, [skillTotalPages]);
-  useEffect(() => { setBundlePage(p => Math.min(p, bundleTotalPages)); }, [bundleTotalPages]);
+  useEffect(() => {
+    setSkillPage((page) => page > skillTotalPages ? skillTotalPages : page);
+  }, [skillTotalPages]);
+  useEffect(() => {
+    setBundlePage((page) => page > bundleTotalPages ? bundleTotalPages : page);
+  }, [bundleTotalPages]);
 
   const totalInvocations = skills.reduce((s, k) => s + k.invocations, 0);
 
