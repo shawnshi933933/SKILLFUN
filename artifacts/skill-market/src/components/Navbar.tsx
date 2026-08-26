@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useSwitchChain } from "wagmi";
 import { Button } from "@/components/ui/button";
-import { ChevronDown, Menu, X, Plus, BookOpen, ShieldCheck } from "lucide-react";
+import { ChevronDown, Menu, X, Plus, BookOpen } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 import { DOC_SECTIONS, type DocSectionId } from "@/pages/Docs";
 
@@ -30,7 +30,6 @@ export default function Navbar() {
     { href: "/app/dashboard", label: "Dashboard", external: false },
     { href: "/app/leaderboard", label: "Leaderboard", external: false },
     { href: "/app/claim", label: "Claim Skill", external: false },
-    { href: "/app/admin", label: "Admin", external: false },
     { href: "/mcp/agent-guide.md", label: "Agent Guide", external: true },
   ];
 
@@ -290,11 +289,6 @@ export default function Navbar() {
             <Link href="/app/create-bundle">
               <div className="flex items-center px-4 py-3 rounded-xl text-sm font-medium border border-accent/20 text-accent cursor-pointer" onClick={() => setShowMobileMenu(false)}>
                 + Create Bundle
-              </div>
-            </Link>
-            <Link href="/app/admin">
-              <div className="flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-medium border border-primary/20 text-primary cursor-pointer" onClick={() => setShowMobileMenu(false)}>
-                <ShieldCheck className="w-4 h-4" /> Admin Console
               </div>
             </Link>
           </div>
