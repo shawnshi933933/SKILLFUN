@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { pendingClaimsTable, skillsTable, bundlesTable } from "@workspace/db";
-import { eq, and } from "drizzle-orm";
+import { eq, and, count } from "drizzle-orm";
+import { getAddresses, SkillFunOracle_ABI } from "@workspace/abi";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { getOnChainOwner, mintSkillOnChain } from "../services/chain.js";
@@ -11,9 +12,144 @@ import { logger } from "../lib/logger.js";
 import { isAdminWallet, isGovernanceAdminWallet } from "../lib/admin-auth.js";
 import { indexConfirmedSkillMint } from "../services/mint-index.js";
 import { syncMarketplaceTagVocabulary } from "../services/tag-vocabulary.js";
-import { isAdminSignerConfigured } from "../services/wallet.js";
+import {
+  getPublicClient,
+  getStorageUploaderStatus,
+  isAdminSignerConfigured,
+} from "../services/wallet.js";
+import {
+  AiModelUnavailableError,
+  getAiRuntimeStatus,
+  refreshAiRuntimeSelection,
+} from "../services/ai.js";
 
 const router = Router();
+const CHAIN_ID = 16661;
+const addresses = getAddresses(CHAIN_ID);
+
+router.get(
+  "/admin/overview",
+  authMiddleware("admin:overview"),
+  async (req, res): Promise<void> => {
+    if (!await isAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
+      return;
+    }
+
+    const client = getPublicClient();
+    const [skillCount, bundleCount, pendingClaimCount, storage] = await Promise.all([
+      db.select({ value: count() }).from(skillsTable),
+      db.select({ value: count() }).from(bundlesTable),
+      db.select({ value: count() }).from(pendingClaimsTable).where(eq(pendingClaimsTable.status, "pending")),
+      getStorageUploaderStatus(),
+    ]);
+
+    let oracleOwner: string | null = null;
+    let skillNftAddress: string | null = null;
+    let isOperator = false;
+    let chainHealthy = true;
+    try {
+      const [owner, skillNFT, operator] = await Promise.all([
+        client.readContract({
+          address: addresses.SkillFunOracle as `0x${string}`,
+          abi: SkillFunOracle_ABI,
+          functionName: "owner",
+        }),
+        client.readContract({
+          address: addresses.SkillFunOracle as `0x${string}`,
+          abi: SkillFunOracle_ABI,
+          functionName: "skillNFT",
+        }),
+        client.readContract({
+          address: addresses.SkillFunOracle as `0x${string}`,
+          abi: SkillFunOracle_ABI,
+          functionName: "operators",
+          args: [req.walletAddress as `0x${string}`],
+        }),
+      ]);
+      oracleOwner = String(owner);
+      skillNftAddress = String(skillNFT);
+      isOperator = Boolean(operator);
+    } catch (error) {
+      chainHealthy = false;
+      req.log.warn({ err: error }, "admin overview: chain state unavailable");
+    }
+
+    let ai;
+    try {
+      ai = await getAiRuntimeStatus();
+    } catch (error) {
+      req.log.warn({ err: error }, "admin overview: AI runtime state unavailable");
+      ai = {
+        routerBaseUrl: "unavailable",
+        source: "unavailable" as const,
+        modelId: null,
+        validatedAt: null,
+        status: "needs_verification" as const,
+      };
+    }
+
+    const governance = isGovernanceAdminWallet(req.walletAddress);
+    const isOwner = Boolean(
+      oracleOwner && req.walletAddress
+      && oracleOwner.toLowerCase() === req.walletAddress.toLowerCase(),
+    );
+    res.json({
+      role: isOwner ? "oracle_owner" : governance ? "platform_admin" : isOperator ? "oracle_operator" : "read_only",
+      network: { chainId: CHAIN_ID, name: "0G Mainnet", healthy: chainHealthy },
+      contracts: {
+        oracleAddress: addresses.SkillFunOracle,
+        oracleOwner,
+        skillNftAddress,
+      },
+      counts: {
+        skills: skillCount[0]?.value ?? 0,
+        bundles: bundleCount[0]?.value ?? 0,
+        pendingClaims: pendingClaimCount[0]?.value ?? 0,
+      },
+      governance: { serverAdminSignerConfigured: isAdminSignerConfigured() },
+      storage,
+      ai,
+      refreshedAt: new Date().toISOString(),
+    });
+  },
+);
+
+router.post(
+  "/admin/ai/refresh",
+  authMiddleware("admin:refresh-ai"),
+  async (req, res): Promise<void> => {
+    if (!isGovernanceAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
+      return;
+    }
+    try {
+      const ai = await refreshAiRuntimeSelection();
+      req.log.info({ modelId: ai.modelId, source: ai.source }, "admin AI runtime verified");
+      res.json({ ai });
+    } catch (error) {
+      req.log.warn({ err: error }, "admin AI runtime verification failed");
+      if (error instanceof AiModelUnavailableError) {
+        apiError(res, ErrorCode.CONFIGURATION, error.message);
+        return;
+      }
+      apiError(res, ErrorCode.RPC_ERROR, "AI runtime verification failed. Check the server logs and try again.");
+    }
+  },
+);
+
+router.post(
+  "/admin/storage/validate",
+  authMiddleware("admin:validate-storage"),
+  async (req, res): Promise<void> => {
+    if (!await isAdminWallet(req.walletAddress)) {
+      apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
+      return;
+    }
+    const storage = await getStorageUploaderStatus();
+    res.json({ storage, checkedAt: new Date().toISOString() });
+  },
+);
 
 /**
  * POST /api/admin/claims/:id/complete

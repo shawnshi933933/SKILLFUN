@@ -6,6 +6,7 @@ export interface StoredAiModelSelection {
   modelId: string;
   promptPrice: string | null;
   completionPrice: string | null;
+  validatedAt: Date;
 }
 
 export async function loadAiModelSelection(
@@ -16,6 +17,7 @@ export async function loadAiModelSelection(
       modelId: aiModelSelectionsTable.modelId,
       promptPrice: aiModelSelectionsTable.promptPrice,
       completionPrice: aiModelSelectionsTable.completionPrice,
+      validatedAt: aiModelSelectionsTable.validatedAt,
     })
     .from(aiModelSelectionsTable)
     .where(eq(aiModelSelectionsTable.routerBaseUrl, routerBaseUrl))

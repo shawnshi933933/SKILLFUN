@@ -29,7 +29,7 @@ interface TagStat {
   total: number;
 }
 
-export default function AdminTagManager() {
+export default function AdminTagManager({ embedded = false }: { embedded?: boolean }) {
   const { isConnected } = useAccount();
   const { toast } = useToast();
   const sign = useEip712Sign();
@@ -139,9 +139,9 @@ export default function AdminTagManager() {
   // ── Gate: wallet not connected ─────────────────────────────────────────────
   if (!isConnected) {
     return (
-      <div className="min-h-screen bg-background text-foreground">
-        <Navbar />
-        <div className="max-w-2xl mx-auto px-4 pt-32 text-center">
+      <div className={embedded ? "text-foreground" : "min-h-screen bg-background text-foreground"}>
+        {!embedded && <Navbar />}
+        <div className={`max-w-2xl mx-auto px-4 text-center ${embedded ? "py-16" : "pt-32"}`}>
           <Tag className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-40" />
           <h1 className="text-2xl font-semibold mb-2">Tag Manager</h1>
           <p className="text-muted-foreground mb-8">
@@ -157,9 +157,9 @@ export default function AdminTagManager() {
 
   // ── Main UI ────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <Navbar />
-      <div className="max-w-4xl mx-auto px-4 pt-10 pb-20">
+    <div className={embedded ? "text-foreground" : "min-h-screen bg-background text-foreground"}>
+      {!embedded && <Navbar />}
+      <div className={`max-w-4xl mx-auto px-4 ${embedded ? "py-4" : "pt-10 pb-20"}`}>
 
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
@@ -171,7 +171,7 @@ export default function AdminTagManager() {
             <div className="flex items-center gap-3 text-sm text-muted-foreground">
               <span>Select tags to merge them into one canonical name.</span>
               <span>·</span>
-              <Link href="/app/admin/claims">
+              <Link href={embedded ? "/app/admin?tab=claims" : "/app/admin/claims"}>
                 <span className="text-purple-400 hover:text-purple-300 cursor-pointer transition-colors">
                   Claims Review →
                 </span>

@@ -642,7 +642,7 @@ function ClaimRow({ claim, isAuthorized, onAction, actionLoading }: ClaimRowProp
 // Main page
 // ---------------------------------------------------------------------------
 
-export default function AdminClaims() {
+export default function AdminClaims({ embedded = false }: { embedded?: boolean }) {
   const { address, isConnected } = useAccount();
   const { toast } = useToast();
   const sign = useEip712Sign();
@@ -720,9 +720,9 @@ export default function AdminClaims() {
   // ---- Render: wallet not connected ----------------------------------------
   if (!isConnected) {
     return (
-      <div className="min-h-screen bg-background text-foreground">
-        <Navbar />
-        <div className="max-w-2xl mx-auto px-4 pt-32 text-center">
+      <div className={embedded ? "text-foreground" : "min-h-screen bg-background text-foreground"}>
+        {!embedded && <Navbar />}
+        <div className={`max-w-2xl mx-auto px-4 text-center ${embedded ? "py-16" : "pt-32"}`}>
           <Shield className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h1 className="text-2xl font-semibold mb-2">Admin Access Required</h1>
           <p className="text-muted-foreground mb-8">
@@ -741,9 +741,9 @@ export default function AdminClaims() {
   const hasClaims = claims !== null && claims.length > 0;
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <Navbar />
-      <div className="max-w-5xl mx-auto px-4 pt-10 pb-20">
+    <div className={embedded ? "text-foreground" : "min-h-screen bg-background text-foreground"}>
+      {!embedded && <Navbar />}
+      <div className={`max-w-5xl mx-auto px-4 ${embedded ? "py-4" : "pt-10 pb-20"}`}>
 
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
@@ -751,7 +751,7 @@ export default function AdminClaims() {
             <div className="flex items-center gap-2 mb-1">
               <Shield className="w-5 h-5 text-purple-400" />
               <h1 className="text-2xl font-semibold">Claim Review</h1>
-              <Link href="/app/admin/tags">
+              <Link href={embedded ? "/app/admin?tab=tags" : "/app/admin/tags"}>
                 <span className="ml-2 flex items-center gap-1 text-xs text-purple-400 hover:text-purple-300 transition-colors cursor-pointer border border-purple-500/30 rounded-full px-2.5 py-0.5 bg-purple-500/10 hover:bg-purple-500/20">
                   <Tag className="w-3 h-3" />
                   Tag Manager

@@ -47,6 +47,77 @@ export function getStorageUploaderAccount() {
   return privateKeyToAccount(getStorageUploaderPrivateKey());
 }
 
+export interface StorageUploaderStatus {
+  configured: boolean;
+  address: string | null;
+  source: "STORAGE_UPLOADER_PRIVATE_KEY" | "DEPLOYER_PRIVATE_KEY" | null;
+  usesLegacyFallback: boolean;
+  uploadOnly: boolean | null;
+  detail: string;
+  profileSwitchingAvailable: false;
+}
+
+/**
+ * Produce a safe operational summary for the Admin console. This deliberately
+ * exposes only the public account address and configuration state; secrets
+ * never leave the process. Profile switching remains disabled until named
+ * profiles have an explicit, persistent server-side configuration.
+ */
+export async function getStorageUploaderStatus(): Promise<StorageUploaderStatus> {
+  const source = getStorageUploaderSignerSource();
+  if (!source) {
+    return {
+      configured: false,
+      address: null,
+      source: null,
+      usesLegacyFallback: false,
+      uploadOnly: null,
+      detail: "No Storage uploader signer is configured.",
+      profileSwitchingAvailable: false,
+    };
+  }
+
+  try {
+    const account = getStorageUploaderAccount();
+    try {
+      await assertStorageUploaderIsUploadOnly();
+      return {
+        configured: true,
+        address: account.address,
+        source,
+        usesLegacyFallback: source === "DEPLOYER_PRIVATE_KEY",
+        uploadOnly: true,
+        detail: source === "DEPLOYER_PRIVATE_KEY"
+          ? "Legacy deployer fallback is active. Configure a dedicated Storage uploader signer."
+          : "Dedicated Storage uploader signer is configured and has no management role.",
+        profileSwitchingAvailable: false,
+      };
+    } catch (error) {
+      return {
+        configured: true,
+        address: account.address,
+        source,
+        usesLegacyFallback: source === "DEPLOYER_PRIVATE_KEY",
+        uploadOnly: false,
+        detail: error instanceof Error && error.message.includes("management privilege")
+          ? "Uploader has a management privilege and must not be used for Storage uploads."
+          : "Could not validate the uploader role. Check the RPC connection and try again.",
+        profileSwitchingAvailable: false,
+      };
+    }
+  } catch {
+    return {
+      configured: false,
+      address: null,
+      source,
+      usesLegacyFallback: source === "DEPLOYER_PRIVATE_KEY",
+      uploadOnly: null,
+      detail: "Storage uploader configuration is invalid.",
+      profileSwitchingAvailable: false,
+    };
+  }
+}
+
 /**
  * Administrative contract writes require an explicitly configured signer.
  * Never fall back to the Storage uploader: that wallet is intentionally

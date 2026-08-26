@@ -32,6 +32,14 @@ export interface SelectedAiModel {
   completionPrice: string | null;
 }
 
+export interface AiRuntimeStatus {
+  routerBaseUrl: string;
+  source: "explicit" | "automatic" | "unavailable";
+  modelId: string | null;
+  validatedAt: string | null;
+  status: "ready" | "needs_verification";
+}
+
 export interface AiModelSelectionStore {
   load(routerBaseUrl: string): Promise<SelectedAiModel | null>;
   save(routerBaseUrl: string, selection: SelectedAiModel): Promise<void>;
@@ -176,6 +184,93 @@ export async function requestAnalysisWithModelRecovery(
 function configuredModel(): string | null {
   const value = process.env.ZEROG_AI_MODEL?.trim();
   return value || null;
+}
+
+/**
+ * Returns a browser-safe summary of the active Router model. Prices and
+ * credentials intentionally remain server-only operational details.
+ */
+export async function getAiRuntimeStatus(): Promise<AiRuntimeStatus> {
+  const routerBaseUrl = getBaseURL();
+  const explicit = configuredModel();
+  if (explicit) {
+    return {
+      routerBaseUrl,
+      source: "explicit",
+      modelId: explicit,
+      validatedAt: null,
+      status: "ready",
+    };
+  }
+
+  const store = await import("./ai-model-store.js");
+  const selection = await store.loadAiModelSelection(routerBaseUrl);
+  if (!selection) {
+    return {
+      routerBaseUrl,
+      source: "unavailable",
+      modelId: null,
+      validatedAt: null,
+      status: "needs_verification",
+    };
+  }
+
+  return {
+    routerBaseUrl,
+    source: "automatic",
+    modelId: selection.modelId,
+    validatedAt: selection.validatedAt.toISOString(),
+    status: "ready",
+  };
+}
+
+/**
+ * An explicit, governance-triggered probe. It never runs on normal requests
+ * and only persists an automatically discovered model after it successfully
+ * completes the bounded health prompt.
+ */
+export async function refreshAiRuntimeSelection(): Promise<AiRuntimeStatus> {
+  const routerBaseUrl = getBaseURL();
+  const client = buildClient();
+  const explicit = configuredModel();
+  const prompt = "Reply with the single word READY.";
+  const system = "You are a service health check. Follow the user instruction exactly.";
+
+  if (explicit) {
+    await requestAnalysis(client, explicit, system, prompt);
+    return {
+      routerBaseUrl,
+      source: "explicit",
+      modelId: explicit,
+      validatedAt: new Date().toISOString(),
+      status: "ready",
+    };
+  }
+
+  const store = await persistentModelStore();
+  await store.clear(routerBaseUrl);
+  const candidates = rankModelCandidates(await discoverAvailableModels(client))
+    .slice(0, MAX_MODEL_PERMISSION_ATTEMPTS);
+  for (const candidate of candidates) {
+    try {
+      await requestAnalysis(client, candidate.modelId, system, prompt);
+      const selection = selectionFromCandidate(candidate);
+      await store.save(routerBaseUrl, selection);
+      return {
+        routerBaseUrl,
+        source: "automatic",
+        modelId: selection.modelId,
+        validatedAt: new Date().toISOString(),
+        status: "ready",
+      };
+    } catch (error) {
+      if (!isModelSelectionError(error)) throw error;
+    }
+  }
+
+  throw new AiModelUnavailableError(
+    "No discovered 0G AI model could complete the verification request.",
+  );
 }
 
 export interface SkillAnalysis {

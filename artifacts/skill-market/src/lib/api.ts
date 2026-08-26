@@ -614,6 +614,25 @@ export const creatorApi = {
 // Admin (deployer-wallet only)
 // ---------------------------------------------------------------------------
 export const adminApi = {
+  overview: (sigHeader: string) =>
+    apiFetch<AdminOverview>("/admin/overview", {
+      headers: { "X-Wallet-Signature": sigHeader },
+    }),
+
+  refreshAiRuntime: (sigHeader: string) =>
+    apiFetch<{ ai: AdminOverview["ai"] }>("/admin/ai/refresh", {
+      method: "POST",
+      headers: { "X-Wallet-Signature": sigHeader },
+      body: JSON.stringify({}),
+    }),
+
+  validateStorage: (sigHeader: string) =>
+    apiFetch<{ storage: AdminOverview["storage"]; checkedAt: string }>("/admin/storage/validate", {
+      method: "POST",
+      headers: { "X-Wallet-Signature": sigHeader },
+      body: JSON.stringify({}),
+    }),
+
   mintSkill: (skillId: string, sigHeader: string, overrides?: Record<string, unknown>) =>
     apiFetch<{ skill: DbSkill; storage: { uploaded: boolean; rootHash: string } }>(
       `/admin/skills/${skillId}/mint`,
@@ -675,3 +694,32 @@ export const adminApi = {
       body: JSON.stringify({ fromTags, toTag }),
     }),
 };
+
+export interface AdminOverview {
+  role: "oracle_owner" | "platform_admin" | "oracle_operator" | "read_only";
+  network: { chainId: number; name: string; healthy: boolean };
+  contracts: {
+    oracleAddress: string;
+    oracleOwner: string | null;
+    skillNftAddress: string | null;
+  };
+  counts: { skills: number; bundles: number; pendingClaims: number };
+  governance: { serverAdminSignerConfigured: boolean };
+  storage: {
+    configured: boolean;
+    address: string | null;
+    source: "STORAGE_UPLOADER_PRIVATE_KEY" | "DEPLOYER_PRIVATE_KEY" | null;
+    usesLegacyFallback: boolean;
+    uploadOnly: boolean | null;
+    detail: string;
+    profileSwitchingAvailable: boolean;
+  };
+  ai: {
+    routerBaseUrl: string;
+    source: "explicit" | "automatic" | "unavailable";
+    modelId: string | null;
+    validatedAt: string | null;
+    status: "ready" | "needs_verification";
+  };
+  refreshedAt: string;
+}
