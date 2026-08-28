@@ -148,7 +148,7 @@ function SetSkillNFTPanel({ isOwner }: { isOwner: boolean }) {
 // ManageOperatorsPanel — Oracle owner can add/remove operators on-chain
 // ---------------------------------------------------------------------------
 
-function ManageOperatorsPanel({ isOwner }: { isOwner: boolean }) {
+export function ManageOperatorsPanel({ isOwner }: { isOwner: boolean }) {
   const { toast } = useToast();
   const publicClient = usePublicClient();
   const [operators, setOperators] = useState<string[]>([]);
@@ -310,6 +310,7 @@ function ManageOperatorsPanel({ isOwner }: { isOwner: boolean }) {
                   className="h-7 px-2.5 text-xs border-red-500/30 text-red-400 hover:bg-red-500/10 hover:border-red-500/50 shrink-0"
                   disabled={isThisBusy || removeBusy}
                   onClick={() => {
+                    if (!window.confirm(`Remove ${addr} as an Oracle operator?`)) return;
                     setBusyAddr(addr);
                     writeRemove({
                       address: ORACLE_ADDRESS,

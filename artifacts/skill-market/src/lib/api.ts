@@ -696,12 +696,13 @@ export const adminApi = {
 };
 
 export interface AdminOverview {
-  role: "oracle_owner" | "platform_admin" | "oracle_operator" | "read_only";
+  role: "oracle_owner" | "skill_nft_owner" | "platform_admin" | "oracle_operator" | "read_only";
   network: { chainId: number; name: string; healthy: boolean };
   contracts: {
     oracleAddress: string;
     oracleOwner: string | null;
     skillNftAddress: string | null;
+    skillNftOwner: string | null;
   };
   counts: { skills: number; bundles: number; pendingClaims: number };
   governance: { serverAdminSignerConfigured: boolean };

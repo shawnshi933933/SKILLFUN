@@ -54,7 +54,7 @@ router.get("/chain/oracle/:tokenId", async (req, res) => {
 
 // DELETE /api/chain/cache — manual cache invalidation (governance admin required)
 router.delete("/chain/cache", authMiddleware("admin:cache-invalidate"), async (req, res) => {
-  if (!isGovernanceAdminWallet(req.walletAddress)) {
+  if (!await isGovernanceAdminWallet(req.walletAddress)) {
     apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
     return;
   }

@@ -4,19 +4,19 @@
  * Shared async helper for admin-route authorization.
  * A wallet is considered an admin if it matches ANY of:
  *   (a) ADMIN_WALLET_ADDRESS env var       — explicitly configured platform admin
- *   (b) ORACLE_OWNER_ADDRESS env var       — optional explicit Oracle-owner override
- *   (c) Oracle.operators(address) on-chain — any wallet the Oracle owner added via addOperator()
+ *   (b) live Oracle owner                  — read from owner()
+ *   (c) live SkillNFT owner                — resolved through Oracle.skillNFT()
+ *   (d) Oracle.operators(address) on-chain — any wallet the Oracle owner added via addOperator()
  *       Cached for 60 s to avoid an RPC round-trip on every signed request.
  */
 
 import { createPublicClient, http } from "viem";
-import { ZEROG_MAINNET, SkillFunOracle_ABI, getAddresses } from "@workspace/abi";
+import { ZEROG_MAINNET, SkillFunOracle_ABI, SkillNFTV3_ABI, getAddresses } from "@workspace/abi";
 import { cached, cacheKey } from "../services/cache.js";
 import { logger } from "./logger.js";
 
 const CHAIN_ID = 16661;
 const PLATFORM_ADMIN = process.env.ADMIN_WALLET_ADDRESS?.toLowerCase();
-const ORACLE_OWNER   = process.env.ORACLE_OWNER_ADDRESS?.toLowerCase();
 
 const addresses      = getAddresses(CHAIN_ID);
 const ORACLE_ADDRESS = addresses.SkillFunOracle as `0x${string}`;
@@ -29,12 +29,47 @@ const publicClient = createPublicClient({
   transport: http(process.env.ZEROG_RPC_URL ?? "https://evmrpc.0g.ai"),
 });
 
+async function getLiveOwners(): Promise<{
+  oracleOwner: string;
+  skillNftOwner: string | null;
+}> {
+  const oracleOwner = await publicClient.readContract({
+    address: ORACLE_ADDRESS,
+    abi: SkillFunOracle_ABI,
+    functionName: "owner",
+  });
+
+  try {
+    const skillNftAddress = await publicClient.readContract({
+      address: ORACLE_ADDRESS,
+      abi: SkillFunOracle_ABI,
+      functionName: "skillNFT",
+    });
+    const pointer = String(skillNftAddress) as `0x${string}`;
+    if (!/^0x0{40}$/i.test(pointer)) {
+      const skillNftOwner = await publicClient.readContract({
+        address: pointer,
+        abi: SkillNFTV3_ABI,
+        functionName: "owner",
+      });
+      return {
+        oracleOwner: String(oracleOwner),
+        skillNftOwner: String(skillNftOwner),
+      };
+    }
+  } catch (err) {
+    logger.warn({ err }, "admin-auth: live SkillNFT owner check failed");
+  }
+
+  return { oracleOwner: String(oracleOwner), skillNftOwner: null };
+}
+
 /**
  * Returns true when `walletAddress` is authorised to perform admin actions.
  *
  * Checks (in order, short-circuits on first match):
  *   1. PLATFORM_ADMIN env var  — explicitly configured platform admin
- *   2. ORACLE_OWNER env var    — explicit Oracle-owner override (optional)
+ *   2. Live Oracle or SkillNFT contract owner
  *   3. Oracle.operators(addr)  — on-chain operator, cached 60 s
  *
  * On RPC failure the on-chain check silently fails closed (returns false),
@@ -47,8 +82,21 @@ export async function isAdminWallet(walletAddress: string | undefined): Promise<
   // (a) Explicit platform admin
   if (PLATFORM_ADMIN && w === PLATFORM_ADMIN) return true;
 
-  // (b) Oracle owner env override
-  if (ORACLE_OWNER && w === ORACLE_OWNER) return true;
+  // Current contract owners must retain Admin visibility after ownership is
+  // transferred. These reads are intentionally live so a newly transferred
+  // owner is not blocked by a stale authorization cache.
+  try {
+    const { oracleOwner: liveOracleOwner, skillNftOwner: liveSkillNftOwner } =
+      await getLiveOwners();
+    if (
+      liveOracleOwner.toLowerCase() === w ||
+      liveSkillNftOwner?.toLowerCase() === w
+    ) {
+      return true;
+    }
+  } catch (err) {
+    logger.warn({ address: w, err }, "admin-auth: contract owner check failed");
+  }
 
   // (c) On-chain Oracle operator mapping (cached)
   const key = cacheKey(CHAIN_ID, "oracleOperator", w);
@@ -74,11 +122,16 @@ export async function isAdminWallet(walletAddress: string | undefined): Promise<
  * excludes Oracle operators: their on-chain permission is limited to writing
  * verified claims and must not imply server-side mint or cache privileges.
  */
-export function isGovernanceAdminWallet(walletAddress: string | undefined): boolean {
+export async function isGovernanceAdminWallet(walletAddress: string | undefined): Promise<boolean> {
   if (!walletAddress) return false;
   const w = walletAddress.toLowerCase();
-  return Boolean(
-    (PLATFORM_ADMIN && w === PLATFORM_ADMIN) ||
-    (ORACLE_OWNER && w === ORACLE_OWNER),
-  );
+  if (PLATFORM_ADMIN && w === PLATFORM_ADMIN) return true;
+
+  try {
+    const { oracleOwner } = await getLiveOwners();
+    return oracleOwner.toLowerCase() === w;
+  } catch (err) {
+    logger.warn({ address: w, err }, "admin-auth: governance owner check failed — denying access");
+    return false;
+  }
 }

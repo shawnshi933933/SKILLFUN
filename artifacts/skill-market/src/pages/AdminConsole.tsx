@@ -8,6 +8,7 @@ import {
 import Navbar from "@/components/Navbar";
 import AdminClaims from "@/pages/AdminClaims";
 import AdminTagManager from "@/pages/AdminTagManager";
+import AdminGovernance from "@/pages/AdminGovernance";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +20,7 @@ const short = (value: string | null) => value ? `${value.slice(0, 6)}…${value.
 
 const roleLabel: Record<AdminOverview["role"], string> = {
   oracle_owner: "Oracle owner",
+  skill_nft_owner: "SkillNFT owner",
   platform_admin: "Platform admin",
   oracle_operator: "Oracle operator",
   read_only: "Read-only",
@@ -131,7 +133,7 @@ export default function AdminConsole() {
         <main className="max-w-2xl mx-auto px-4 pt-32 text-center">
           <ShieldCheck className="w-12 h-12 mx-auto mb-4 text-primary" />
           <h1 className="text-2xl font-semibold">Admin Console</h1>
-          <p className="mt-2 text-muted-foreground">Connect a platform admin, Oracle owner, or Oracle operator wallet to view your permitted operations.</p>
+          <p className="mt-2 text-muted-foreground">Connect a platform admin, Oracle owner, SkillNFT owner, or Oracle operator wallet to view your permitted operations.</p>
           <div className="mt-8 flex justify-center"><ConnectButton /></div>
         </main>
       </div>
@@ -173,6 +175,7 @@ export default function AdminConsole() {
               <TabsTrigger value="skills">Skills</TabsTrigger>
               <TabsTrigger value="runtime">AI Runtime</TabsTrigger>
               <TabsTrigger value="storage">Storage &amp; Signers</TabsTrigger>
+              <TabsTrigger value="governance">Governance</TabsTrigger>
             </TabsList>
 
             <TabsContent value="overview" className="mt-6 space-y-6">
@@ -198,6 +201,7 @@ export default function AdminConsole() {
                     <div><dt className="text-muted-foreground">Oracle</dt><dd className="mt-0.5 font-mono">{short(overview.contracts.oracleAddress)}</dd></div>
                     <div><dt className="text-muted-foreground">Owner</dt><dd className="mt-0.5 font-mono">{short(overview.contracts.oracleOwner)}</dd></div>
                     <div><dt className="text-muted-foreground">SkillNFT pointer</dt><dd className="mt-0.5 font-mono">{short(overview.contracts.skillNftAddress)}</dd></div>
+                     <div><dt className="text-muted-foreground">SkillNFT owner</dt><dd className="mt-0.5 font-mono">{short(overview.contracts.skillNftOwner)}</dd></div>
                   </dl>
                 </section>
               </div>
@@ -236,6 +240,10 @@ export default function AdminConsole() {
                 <div className="mt-5 grid sm:grid-cols-3 gap-3 text-sm"><div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Uploader</p><p className="mt-1 font-mono text-xs">{short(overview.storage.address)}</p></div><div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Privilege check</p><p className="mt-1"><StatusPill good={overview.storage.uploadOnly === true} pending={overview.storage.uploadOnly === null}>{overview.storage.uploadOnly === true ? "Upload only" : overview.storage.uploadOnly === false ? "Unsafe" : "Unknown"}</StatusPill></p></div><div className="rounded-lg bg-muted/30 p-3"><p className="text-xs text-muted-foreground">Source</p><p className="mt-1 font-mono text-xs">{overview.storage.source ?? "Unconfigured"}</p></div></div>
                 <div className={`mt-4 rounded-lg border p-3 text-sm ${overview.storage.usesLegacyFallback || overview.storage.uploadOnly === false ? "border-amber-500/30 bg-amber-500/5" : "border-border bg-muted/20"}`}><div className="flex gap-2"><TriangleAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" /><p>{overview.storage.detail} Named uploader profile switching is intentionally unavailable until profiles are configured server-side.</p></div></div>
               </section>
+            </TabsContent>
+
+            <TabsContent value="governance">
+              <AdminGovernance />
             </TabsContent>
           </Tabs>
         )}

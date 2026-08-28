@@ -2,7 +2,7 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { pendingClaimsTable, skillsTable, bundlesTable } from "@workspace/db";
 import { eq, and, count } from "drizzle-orm";
-import { getAddresses, SkillFunOracle_ABI } from "@workspace/abi";
+import { getAddresses, SkillFunOracle_ABI, SkillNFTV3_ABI } from "@workspace/abi";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { getOnChainOwner, mintSkillOnChain } from "../services/chain.js";
@@ -46,6 +46,7 @@ router.get(
 
     let oracleOwner: string | null = null;
     let skillNftAddress: string | null = null;
+    let skillNftOwner: string | null = null;
     let isOperator = false;
     let chainHealthy = true;
     try {
@@ -70,6 +71,14 @@ router.get(
       oracleOwner = String(owner);
       skillNftAddress = String(skillNFT);
       isOperator = Boolean(operator);
+      if (!/^0x0{40}$/i.test(skillNftAddress)) {
+        const ownerOfSkillNft = await client.readContract({
+          address: skillNftAddress as `0x${string}`,
+          abi: SkillNFTV3_ABI,
+          functionName: "owner",
+        });
+        skillNftOwner = String(ownerOfSkillNft);
+      }
     } catch (error) {
       chainHealthy = false;
       req.log.warn({ err: error }, "admin overview: chain state unavailable");
@@ -89,18 +98,31 @@ router.get(
       };
     }
 
-    const governance = isGovernanceAdminWallet(req.walletAddress);
+    const governance = await isGovernanceAdminWallet(req.walletAddress);
     const isOwner = Boolean(
       oracleOwner && req.walletAddress
       && oracleOwner.toLowerCase() === req.walletAddress.toLowerCase(),
     );
+    const isSkillNftOwner = Boolean(
+      skillNftOwner && req.walletAddress
+      && skillNftOwner.toLowerCase() === req.walletAddress.toLowerCase(),
+    );
     res.json({
-      role: isOwner ? "oracle_owner" : governance ? "platform_admin" : isOperator ? "oracle_operator" : "read_only",
+      role: isOwner
+        ? "oracle_owner"
+        : governance
+          ? "platform_admin"
+          : isSkillNftOwner
+            ? "skill_nft_owner"
+            : isOperator
+              ? "oracle_operator"
+              : "read_only",
       network: { chainId: CHAIN_ID, name: "0G Mainnet", healthy: chainHealthy },
       contracts: {
         oracleAddress: addresses.SkillFunOracle,
         oracleOwner,
         skillNftAddress,
+        skillNftOwner,
       },
       counts: {
         skills: skillCount[0]?.value ?? 0,
@@ -119,7 +141,7 @@ router.post(
   "/admin/ai/refresh",
   authMiddleware("admin:refresh-ai"),
   async (req, res): Promise<void> => {
-    if (!isGovernanceAdminWallet(req.walletAddress)) {
+    if (!await isGovernanceAdminWallet(req.walletAddress)) {
       apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
       return;
     }
@@ -161,7 +183,7 @@ router.post(
   "/admin/claims/:id/complete",
   authMiddleware("admin:complete-claim"),
   async (req, res) => {
-    if (!isGovernanceAdminWallet(req.walletAddress)) {
+    if (!await isGovernanceAdminWallet(req.walletAddress)) {
       apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
       return;
     }
@@ -257,7 +279,7 @@ router.post(
   "/admin/skills/:id/mint",
   authMiddleware("admin:mint-skill"),
   async (req, res) => {
-    if (!isGovernanceAdminWallet(req.walletAddress)) {
+    if (!await isGovernanceAdminWallet(req.walletAddress)) {
       apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
       return;
     }

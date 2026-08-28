@@ -29,7 +29,11 @@ description: SkillFunOracle V3 + SkillNFT UUPS Proxy on 0G Mainnet; Oracle/NFT o
 
 ## Admin auth (backend)
 
-`artifacts/api-server/src/routes/claims.ts` — `isAdminWallet()` accepts both `DEPLOYER_ADDRESS` and `ORACLE_OWNER_ADDRESS` env vars (no hardcoded fallback). Set `ORACLE_OWNER_ADDRESS=0xc56f70…` in env to allow the Oracle owner to manage claims.
+**Rule:** Admin visibility follows the live Oracle owner and the live SkillNFT owner resolved through `Oracle.skillNFT()`. Server governance actions allow only the explicit platform admin or the live Oracle owner; operators remain claim-writers only.
+
+**Why:** A static owner environment variable can leave a former owner privileged after `transferOwnership`, and a static SkillNFT address can target a retired proxy after `setSkillNFT`.
+
+**How to apply:** Resolve both owners on-chain for authorization and UI state. Treat `ADMIN_WALLET_ADDRESS` as a separate platform role, never as inferred contract ownership.
 
 ## Abandoned contracts
 
