@@ -424,7 +424,7 @@ export default function CreateSkill() {
             )}
           </p>
 
-          <div className="bg-card border border-white/10 rounded-xl p-4 text-left space-y-2.5">
+          <div className="bg-card border border-border rounded-xl p-4 text-left space-y-2.5">
             <StatusRow label="Skill ID"  value={mintState.skillId!} mono />
             <StatusRow label="Token ID"  value={String(mintState.tokenId)} />
             <StatusRow label="Owner"     value={isMine ? "Your wallet" : "Platform custody"} />
@@ -435,14 +435,14 @@ export default function CreateSkill() {
           <div className="flex gap-3 justify-center flex-wrap">
             <Button
               variant="outline"
-              className="border-white/10 gap-2"
+              className="border-border gap-2"
               onClick={() => window.open(`${ZEROG_SCAN}/nft/${SKILL_NFT_ADDR}/${mintState.tokenId}`, "_blank")}
             >
               <ExternalLink className="w-4 h-4" /> View on 0G Scan
             </Button>
             <Button
               variant="outline"
-              className="border-white/10"
+              className="border-border"
               onClick={() => { reset(); setFs(INITIAL_FS); setGh(INITIAL_GH); setStep(0); setAiStatus("idle"); }}
             >
               Mint another
@@ -495,7 +495,7 @@ export default function CreateSkill() {
         </div>
 
         {/* Card */}
-        <div className="bg-card border border-white/10 rounded-2xl p-8 space-y-6">
+        <div className="bg-card border border-border rounded-2xl p-8 space-y-6">
 
           {/* ── Step 0: Skill source ────────────────────────────────────────── */}
           {step === 0 && (
@@ -607,7 +607,7 @@ export default function CreateSkill() {
               </Field>
 
               {/* ─── AI Analysis section ─────────────────────────────── */}
-              <div className="space-y-4 pt-2 border-t border-white/5">
+              <div className="space-y-4 pt-2 border-t border-border/60">
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium">AI Analysis</p>
@@ -622,10 +622,10 @@ export default function CreateSkill() {
                       variant="outline"
                       className={`gap-1.5 text-xs h-7 px-3 border transition-colors ${
                         !canUseAi
-                          ? "border-white/10 text-muted-foreground/50 opacity-60 cursor-not-allowed"
+                          ? "border-border/60 text-muted-foreground/50 opacity-60 cursor-not-allowed"
                           : aiStatus === "done"
                           ? "border-violet-500/40 text-violet-400 bg-violet-500/10"
-                          : "border-white/10 text-muted-foreground hover:text-foreground"
+                          : "border-border text-muted-foreground hover:text-foreground"
                       }`}
                       onClick={() => analyzeWithAi()}
                       disabled={aiStatus === "loading" || !canUseAi}
@@ -676,7 +676,7 @@ export default function CreateSkill() {
                 {/* Capabilities — AI-only, read-only display */}
                 <Field label="Capabilities" hint="MCP tool names — filled by AI · not editable" aiActive={aiFields.has("capabilities")}>
                   {form.capabilities ? (
-                    <div className="flex flex-wrap gap-1.5 p-2 bg-white/5 border border-white/10 rounded-lg min-h-[38px] items-center">
+                    <div className="flex flex-wrap gap-1.5 p-2 bg-foreground/5 border border-border/70 rounded-lg min-h-[38px] items-center">
                       {form.capabilities.split(",").map(c => c.trim()).filter(Boolean).map(cap => (
                         <code key={cap} className="inline-flex items-center px-2 py-0.5 rounded-full bg-primary/10 border border-primary/20 text-xs text-primary">
                           {cap}
@@ -684,7 +684,7 @@ export default function CreateSkill() {
                       ))}
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2 p-2.5 bg-white/5 border border-dashed border-white/10 rounded-lg min-h-[38px] text-xs text-muted-foreground/40">
+                    <div className="flex items-center gap-2 p-2.5 bg-foreground/5 border border-dashed border-border/70 rounded-lg min-h-[38px] text-xs text-muted-foreground/40">
                       {aiStatus === "loading"
                         ? <><Loader2 className="w-3 h-3 animate-spin" /> AI analyzing…</>
                         : <><Sparkles className="w-3 h-3" /> AI will extract tool names from your skill file</>}
@@ -695,7 +695,7 @@ export default function CreateSkill() {
                 {/* Tags — AI-only, read-only display */}
                 <Field label="Tags" hint="AI-generated from skill content · not editable" aiActive={aiFields.has("tags")}>
                   {form.tags ? (
-                    <div className="flex flex-wrap gap-1.5 p-2 bg-white/5 border border-white/10 rounded-lg min-h-[38px] items-center">
+                    <div className="flex flex-wrap gap-1.5 p-2 bg-foreground/5 border border-border/70 rounded-lg min-h-[38px] items-center">
                       {form.tags.split(",").map(t => t.trim()).filter(Boolean).map(tag => (
                         <span key={tag} className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-xs text-violet-300">
                           {tag}
@@ -703,7 +703,7 @@ export default function CreateSkill() {
                       ))}
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2 p-2.5 bg-white/5 border border-dashed border-white/10 rounded-lg min-h-[38px] text-xs text-muted-foreground/40">
+                    <div className="flex items-center gap-2 p-2.5 bg-foreground/5 border border-dashed border-border/70 rounded-lg min-h-[38px] text-xs text-muted-foreground/40">
                       {aiStatus === "loading"
                         ? <><Loader2 className="w-3 h-3 animate-spin" /> AI analyzing…</>
                         : <><Sparkles className="w-3 h-3" /> AI will generate tags from your skill content</>}
@@ -729,11 +729,11 @@ export default function CreateSkill() {
                   className={`text-left p-5 rounded-xl border-2 transition-all ${
                     form.ownerMode === "mine"
                       ? "border-primary bg-primary/10"
-                      : "border-white/10 bg-white/5 hover:border-white/20"
+                      : "border-border bg-foreground/5 hover:border-border"
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <div className={`p-2 rounded-lg ${form.ownerMode === "mine" ? "bg-primary/20" : "bg-white/10"}`}>
+                    <div className={`p-2 rounded-lg ${form.ownerMode === "mine" ? "bg-primary/20" : "bg-foreground/10"}`}>
                       <User className={`w-5 h-5 ${form.ownerMode === "mine" ? "text-primary" : "text-muted-foreground"}`} />
                     </div>
                     <div>
@@ -754,11 +754,11 @@ export default function CreateSkill() {
                   className={`text-left p-5 rounded-xl border-2 transition-all ${
                     form.ownerMode === "community"
                       ? "border-violet-500 bg-violet-500/10"
-                      : "border-white/10 bg-white/5 hover:border-white/20"
+                      : "border-border bg-foreground/5 hover:border-border"
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <div className={`p-2 rounded-lg ${form.ownerMode === "community" ? "bg-violet-500/20" : "bg-white/10"}`}>
+                    <div className={`p-2 rounded-lg ${form.ownerMode === "community" ? "bg-violet-500/20" : "bg-foreground/10"}`}>
                       <Users className={`w-5 h-5 ${form.ownerMode === "community" ? "text-violet-400" : "text-muted-foreground"}`} />
                     </div>
                     <div>
@@ -921,7 +921,7 @@ export default function CreateSkill() {
         <div className="flex justify-between mt-6">
           <Button
             variant="outline"
-            className="border-white/10 gap-1"
+            className="border-border gap-1"
             onClick={goBack}
             disabled={isMinting}
           >
@@ -1101,7 +1101,7 @@ function Field({
 
 function ReviewRow({ label, value }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="flex justify-between gap-4 py-1.5 border-b border-white/5 last:border-0">
+    <div className="flex justify-between gap-4 py-1.5 border-b border-border/60 last:border-0">
       <span className="text-muted-foreground shrink-0">{label}</span>
       <span className="text-right text-sm truncate max-w-[60%]">{value}</span>
     </div>
@@ -1120,7 +1120,7 @@ function StatusRow({ label, value, mono }: { label: string; value: string; mono?
 function MintStep({ n, label, done }: { n: number; label: string; done: boolean }) {
   return (
     <div className="flex items-start gap-2">
-      <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-bold ${done ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-400" : "border-white/20 text-muted-foreground"}`}>
+      <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-bold ${done ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-400" : "border-border text-muted-foreground"}`}>
         {done ? "✓" : n}
       </div>
       <span className={done ? "text-emerald-400" : "text-muted-foreground"}>{label}</span>

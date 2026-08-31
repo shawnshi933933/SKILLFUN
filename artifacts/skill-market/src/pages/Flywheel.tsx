@@ -137,8 +137,8 @@ export default function Flywheel() {
                     name === "volume" ? "Volume" : "Agent Invocations",
                   ]}
                 />
-                <Bar dataKey="volume" fill="hsl(265,85%,65%)" radius={[4, 4, 0, 0]} opacity={0.8} />
-                <Bar dataKey="invocations" fill="hsl(185,85%,55%)" radius={[4, 4, 0, 0]} opacity={0.6} />
+                <Bar dataKey="volume" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} opacity={0.8} />
+                <Bar dataKey="invocations" fill="hsl(var(--chart-2))" radius={[4, 4, 0, 0]} opacity={0.65} />
               </BarChart>
             </ResponsiveContainer>
             <div className="flex items-center gap-4 mt-3 text-xs text-muted-foreground">

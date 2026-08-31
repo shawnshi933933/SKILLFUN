@@ -356,7 +356,7 @@ export default function CreateBundle() {
                       className="flex items-center gap-1.5 bg-accent/10 border border-accent/20 rounded-lg px-2 py-1 text-xs text-accent"
                     >
                       {skillDisplayName(s)}
-                      <button onClick={() => toggleSkill(s.skillId)} className="hover:text-white">
+                      <button onClick={() => toggleSkill(s.skillId)} className="hover:text-foreground">
                         <X className="w-3 h-3" />
                       </button>
                     </div>

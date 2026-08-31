@@ -1,10 +1,12 @@
 import { Switch, Route, Router as WouterRouter } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WagmiProvider } from "wagmi";
-import { RainbowKitProvider, lightTheme } from "@rainbow-me/rainbowkit";
+import { RainbowKitProvider, darkTheme, lightTheme } from "@rainbow-me/rainbowkit";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { wagmiConfig } from "@/lib/wagmi";
+import { ThemeProvider, useTheme } from "next-themes";
+import { useMemo } from "react";
 import NotFound from "@/pages/not-found";
 import Landing from "@/pages/Landing";
 import Market from "@/pages/Market";
@@ -67,15 +69,34 @@ function Router() {
 
 export default function App() {
   return (
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="light"
+      enableSystem={false}
+      storageKey="skillfun-theme"
+      disableTransitionOnChange
+    >
+      <AppProviders />
+    </ThemeProvider>
+  );
+}
+
+function AppProviders() {
+  const { resolvedTheme } = useTheme();
+  const rainbowTheme = useMemo(() => {
+    const isDark = resolvedTheme === "dark";
+    const createTheme = isDark ? darkTheme : lightTheme;
+    return createTheme({
+      accentColor: isDark ? "#A78BFA" : "hsl(265 85% 65%)",
+      accentColorForeground: isDark ? "#0F0B1A" : "white",
+      borderRadius: "medium",
+    });
+  }, [resolvedTheme]);
+
+  return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider
-          theme={lightTheme({
-            accentColor: "hsl(265 85% 65%)",
-            accentColorForeground: "white",
-            borderRadius: "medium",
-          })}
-        >
+        <RainbowKitProvider theme={rainbowTheme}>
           <TooltipProvider>
             <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
               <Router />

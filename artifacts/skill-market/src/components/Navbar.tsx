@@ -2,8 +2,9 @@ import { Link, useLocation } from "wouter";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
 import { useSwitchChain } from "wagmi";
 import { Button } from "@/components/ui/button";
-import { ChevronDown, Menu, X, Plus, BookOpen } from "lucide-react";
+import { ChevronDown, Menu, X, Plus, BookOpen, Moon, Sun } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
+import { useTheme } from "next-themes";
 import { DOC_SECTIONS, type DocSectionId } from "@/pages/Docs";
 
 export default function Navbar() {
@@ -13,6 +14,8 @@ export default function Navbar() {
   const [showDocsMenu, setShowDocsMenu] = useState(false);
   const docsRef = useRef<HTMLDivElement>(null);
   const { switchChain } = useSwitchChain();
+  const { resolvedTheme, setTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
 
   // Close docs dropdown on outside click
   useEffect(() => {
@@ -81,7 +84,7 @@ export default function Navbar() {
             {navLinks.map((link) => (
               link.external ? (
                 <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer" data-testid={`link-nav-${link.label.toLowerCase().replace(/\s+/g, "-")}`}>
-                  <span className="px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer text-muted-foreground hover:text-foreground hover:bg-black/5">
+                  <span className="px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/70">
                     {link.label}
                   </span>
                 </a>
@@ -91,7 +94,7 @@ export default function Navbar() {
                     className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                       isActive(link.href)
                         ? "bg-primary/10 text-primary"
-                        : "text-muted-foreground hover:text-foreground hover:bg-black/5"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                     }`}
                   >
                     {link.label}
@@ -108,7 +111,7 @@ export default function Navbar() {
                 className={`flex items-center gap-1 px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                   isDocsActive
                     ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:text-foreground hover:bg-black/5"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                 }`}
               >
                 Docs <ChevronDown className={`w-3 h-3 transition-transform ${showDocsMenu ? "rotate-180" : ""}`} />
@@ -120,7 +123,7 @@ export default function Navbar() {
                     <button
                       key={id}
                       onClick={() => navigateToDocSection(id)}
-                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm hover:bg-black/5 cursor-pointer text-left transition-colors"
+                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm hover:bg-muted/70 cursor-pointer text-left transition-colors"
                     >
                       <Icon className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                       <span>{label}</span>
@@ -133,6 +136,19 @@ export default function Navbar() {
 
           {/* Right side */}
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+              aria-pressed={isDark}
+              title={isDark ? "Switch to light theme" : "Switch to dark theme"}
+              onClick={() => setTheme(isDark ? "light" : "dark")}
+              className="hidden md:flex items-center gap-1.5 p-1.5 sm:px-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors"
+              data-testid="button-theme-toggle"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              <span className="hidden xl:inline text-xs font-medium">{isDark ? "Light" : "Dark"}</span>
+            </button>
+
             {/* Create dropdown */}
             <div className="relative hidden md:block">
               <Button
@@ -148,13 +164,13 @@ export default function Navbar() {
               {showCreateMenu && (
                 <div className="absolute right-0 mt-1 w-44 bg-card border border-border rounded-lg shadow-lg overflow-hidden z-50">
                   <Link href="/app/create">
-                    <div className="px-4 py-2.5 text-sm hover:bg-black/5 cursor-pointer" onClick={() => setShowCreateMenu(false)} data-testid="link-create-skill">
+                    <div className="px-4 py-2.5 text-sm hover:bg-muted/70 cursor-pointer" onClick={() => setShowCreateMenu(false)} data-testid="link-create-skill">
                       <div className="font-medium">Skill NFT</div>
                       <div className="text-xs text-muted-foreground">Mint your AI capability</div>
                     </div>
                   </Link>
                   <Link href="/app/create-bundle">
-                    <div className="px-4 py-2.5 text-sm hover:bg-black/5 cursor-pointer" onClick={() => setShowCreateMenu(false)} data-testid="link-create-bundle">
+                    <div className="px-4 py-2.5 text-sm hover:bg-muted/70 cursor-pointer" onClick={() => setShowCreateMenu(false)} data-testid="link-create-bundle">
                       <div className="font-medium">Bundle</div>
                       <div className="text-xs text-muted-foreground">Curate a skill set</div>
                     </div>
@@ -169,7 +185,7 @@ export default function Navbar() {
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Follow us on X"
-              className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-black/5 transition-colors"
+              className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-colors"
             >
               <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor" aria-hidden="true">
                 <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.748l7.73-8.835L1.254 2.25H8.08l4.253 5.622 5.911-5.622Zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
@@ -221,7 +237,7 @@ export default function Navbar() {
 
             {/* Mobile hamburger */}
             <button
-              className="md:hidden p-1.5 rounded-md hover:bg-black/5 transition-colors"
+              className="md:hidden p-1.5 rounded-md hover:bg-muted/70 transition-colors"
               onClick={() => setShowMobileMenu(!showMobileMenu)}
               aria-label="Toggle menu"
             >
@@ -242,7 +258,7 @@ export default function Navbar() {
             {navLinks.map((link) => (
               link.external ? (
                 <a key={link.href} href={link.href} target="_blank" rel="noopener noreferrer" data-testid={`link-mobile-nav-${link.label.toLowerCase().replace(/\s+/g, "-")}`}>
-                  <div className="flex items-center px-4 py-3 rounded-xl text-sm font-medium transition-colors cursor-pointer text-muted-foreground hover:text-foreground hover:bg-black/5" onClick={() => setShowMobileMenu(false)}>
+                  <div className="flex items-center px-4 py-3 rounded-xl text-sm font-medium transition-colors cursor-pointer text-muted-foreground hover:text-foreground hover:bg-muted/70" onClick={() => setShowMobileMenu(false)}>
                     {link.label}
                   </div>
                 </a>
@@ -252,7 +268,7 @@ export default function Navbar() {
                     className={`flex items-center px-4 py-3 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
                       isActive(link.href)
                         ? "bg-primary/10 text-primary"
-                        : "text-muted-foreground hover:text-foreground hover:bg-black/5"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
                     }`}
                     onClick={() => setShowMobileMenu(false)}
                   >
@@ -272,7 +288,7 @@ export default function Navbar() {
                   <button
                     key={id}
                     onClick={() => navigateToDocSection(id)}
-                    className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-left transition-colors text-muted-foreground hover:text-foreground hover:bg-black/5"
+                    className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-left transition-colors text-muted-foreground hover:text-foreground hover:bg-muted/70"
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
                     {label}
@@ -291,6 +307,20 @@ export default function Navbar() {
                 + Create Bundle
               </div>
             </Link>
+            <button
+              type="button"
+              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+              aria-pressed={isDark}
+              onClick={() => setTheme(isDark ? "light" : "dark")}
+              className="w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium border border-border text-foreground hover:bg-muted/70 transition-colors"
+              data-testid="button-mobile-theme-toggle"
+            >
+              <span>Appearance</span>
+              <span className="flex items-center gap-2 text-muted-foreground">
+                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {isDark ? "Light" : "Dark"}
+              </span>
+            </button>
           </div>
         </div>
       )}

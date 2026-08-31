@@ -45,7 +45,7 @@ export default function SkillCard({ skill }: { skill: SkillCardData }) {
 
         {skill.isTimelockPending && (
           <div className="absolute top-3 right-3">
-            <Badge variant="outline" className="text-xs border-orange-500/40 text-orange-600 bg-orange-500/10 gap-1">
+            <Badge variant="outline" className="text-xs border-orange-500/40 text-orange-600 dark:text-orange-400 bg-orange-500/10 gap-1">
               <Lock className="w-3 h-3" /> Timelock
             </Badge>
           </div>
@@ -54,12 +54,12 @@ export default function SkillCard({ skill }: { skill: SkillCardData }) {
         {/* Encryption + live badges */}
         <div className="flex items-start gap-1.5 mb-3">
           {skill.encryptionEnabled && (
-            <Badge variant="outline" className="text-xs border-cyan-500/40 text-cyan-700 bg-cyan-500/10 gap-1">
+            <Badge variant="outline" className="text-xs border-cyan-500/40 text-cyan-700 dark:text-cyan-300 bg-cyan-500/10 gap-1">
               <Lock className="w-3 h-3" /> Encrypted
             </Badge>
           )}
           {skill.isLive && (
-            <Badge variant="outline" className="text-xs border-emerald-500/30 text-emerald-600 gap-1 ml-auto">
+            <Badge variant="outline" className="text-xs border-emerald-500/30 text-emerald-600 dark:text-emerald-400 gap-1 ml-auto">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live
             </Badge>
           )}
@@ -97,7 +97,7 @@ export default function SkillCard({ skill }: { skill: SkillCardData }) {
             <div>
               <div className="text-xs text-muted-foreground mb-0.5">Base Price</div>
               <div className="font-semibold tabular-nums text-foreground text-sm">
-                {skill.basePrice > 0 ? `${skill.basePrice} W0G` : <span className="text-emerald-600 text-xs">Free</span>}
+                {skill.basePrice > 0 ? `${skill.basePrice} W0G` : <span className="text-emerald-600 dark:text-emerald-400 text-xs">Free</span>}
               </div>
             </div>
             <div className="text-center">

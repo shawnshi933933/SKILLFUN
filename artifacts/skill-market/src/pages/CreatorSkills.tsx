@@ -86,7 +86,7 @@ function SetPricePanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
           step="0.001"
           value={priceInput}
           onChange={e => setPriceInput(e.target.value)}
-          className="w-36 bg-background border-white/10 text-sm h-8"
+          className="w-36 bg-background border-border text-sm h-8"
           placeholder="0.01"
           disabled={busy}
         />
@@ -220,7 +220,7 @@ function UpdateContentPanel({ skill, onSuccess }: { skill: CreatorSkill; onSucce
   return (
     <div className="space-y-3">
       {/* Source info */}
-      <div className="flex items-center gap-2 px-3 py-2 bg-white/5 border border-white/10 rounded-lg">
+      <div className="flex items-center gap-2 px-3 py-2 bg-foreground/5 border border-border rounded-lg">
         <Github className="w-3.5 h-3.5 text-muted-foreground/60 shrink-0" />
         <span className="text-xs font-mono text-muted-foreground/80 flex-1 truncate">{repoDisplay}</span>
         <a
@@ -400,7 +400,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
           value={fields.name}
           onChange={e => set("name", e.target.value)}
           placeholder="Skill name"
-          className="h-8 text-xs bg-white/5 border-white/10"
+          className="h-8 text-xs bg-foreground/5 border-border"
         />
       </div>
 
@@ -412,7 +412,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
           onChange={e => set("description", e.target.value)}
           placeholder="What this skill does"
           rows={3}
-          className="text-xs bg-white/5 border-white/10 resize-none"
+          className="text-xs bg-foreground/5 border-border resize-none"
         />
       </div>
 
@@ -424,7 +424,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
           onChange={e => set("instructions", e.target.value)}
           placeholder="How an agent should invoke this skill"
           rows={2}
-          className="text-xs bg-white/5 border-white/10 resize-none"
+          className="text-xs bg-foreground/5 border-border resize-none"
         />
       </div>
 
@@ -443,7 +443,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
       </p>
 
       {/* ── AI-managed section: Tags + Capabilities ───────────────────────────── */}
-      <div className="mt-4 pt-3 border-t border-white/8 space-y-3">
+      <div className="mt-4 pt-3 border-t border-border/60 space-y-3">
         <div className="flex items-center justify-between">
           <p className="text-[10px] text-muted-foreground/60 uppercase tracking-wide flex items-center gap-1">
             <Sparkles className="w-3 h-3 text-violet-400" /> AI-Managed Fields
@@ -458,7 +458,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
                 ? "border-violet-500/40 text-violet-300 bg-violet-500/10"
                 : aiStatus === "error"
                 ? "border-red-500/30 text-red-400"
-                : "border-white/10 text-muted-foreground hover:text-violet-300"
+                : "border-border text-muted-foreground hover:text-violet-300"
             }`}
           >
             {aiStatus === "loading"
@@ -471,7 +471,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
         <div className="space-y-1">
           <label className="text-[10px] text-muted-foreground/50 uppercase tracking-wide">Capabilities</label>
           {currentCaps.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5 p-2 bg-white/4 border border-white/8 rounded-lg min-h-[34px] items-center">
+            <div className="flex flex-wrap gap-1.5 p-2 bg-foreground/5 border border-border/60 rounded-lg min-h-[34px] items-center">
               {currentCaps.map(cap => (
                 <code key={cap} className="inline-flex items-center px-2 py-0.5 rounded-full bg-primary/10 border border-primary/20 text-[10px] text-primary">
                   {cap}
@@ -479,7 +479,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
               ))}
             </div>
           ) : (
-            <div className="flex items-center gap-2 p-2 bg-white/4 border border-dashed border-white/8 rounded-lg min-h-[34px] text-[10px] text-muted-foreground/30">
+            <div className="flex items-center gap-2 p-2 bg-foreground/5 border border-dashed border-border/60 rounded-lg min-h-[34px] text-[10px] text-muted-foreground/30">
               <Sparkles className="w-3 h-3" /> Click "Re-analyze with AI" to generate
             </div>
           )}
@@ -489,7 +489,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
         <div className="space-y-1">
           <label className="text-[10px] text-muted-foreground/50 uppercase tracking-wide">Tags</label>
           {currentTags.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5 p-2 bg-white/4 border border-white/8 rounded-lg min-h-[34px] items-center">
+            <div className="flex flex-wrap gap-1.5 p-2 bg-foreground/5 border border-border/60 rounded-lg min-h-[34px] items-center">
               {currentTags.map(tag => (
                 <span key={tag} className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-[10px] text-violet-300">
                   {tag}
@@ -497,7 +497,7 @@ function EditMetaPanel({ skill, onSuccess }: { skill: CreatorSkill; onSuccess: (
               ))}
             </div>
           ) : (
-            <div className="flex items-center gap-2 p-2 bg-white/4 border border-dashed border-white/8 rounded-lg min-h-[34px] text-[10px] text-muted-foreground/30">
+            <div className="flex items-center gap-2 p-2 bg-foreground/5 border border-dashed border-border/60 rounded-lg min-h-[34px] text-[10px] text-muted-foreground/30">
               <Sparkles className="w-3 h-3" /> Click "Re-analyze with AI" to generate
             </div>
           )}
@@ -568,10 +568,10 @@ function CuratorsPanel({ skill }: { skill: CreatorSkill }) {
           No curators have authorized this skill yet.
         </p>
       ) : (
-        <div className="divide-y divide-white/5 rounded-lg border border-white/8 overflow-hidden">
+        <div className="divide-y divide-border/60 rounded-lg border border-border/60 overflow-hidden">
           {data.curators.map((c) => (
             <div key={c.curatorWallet}
-              className="flex items-center justify-between px-3 py-2 text-xs hover:bg-white/[0.03] transition-colors"
+              className="flex items-center justify-between px-3 py-2 text-xs hover:bg-foreground/5 transition-colors"
             >
               <span className="font-mono text-muted-foreground/80">{maskWallet(c.curatorWallet)}</span>
               <div className="flex items-center gap-2">
@@ -615,7 +615,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
   })();
 
   return (
-    <div className="bg-card border border-white/10 rounded-xl overflow-hidden">
+    <div className="bg-card border border-border rounded-xl overflow-hidden">
       {/* Header row */}
       <div className="p-4 flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
@@ -627,7 +627,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
             ) : (
               <Badge variant="outline" className="text-[10px] border-blue-500/30 text-blue-400">Unclaimed</Badge>
             )}
-            <Badge variant="outline" className="text-[10px] border-white/20 text-muted-foreground">
+            <Badge variant="outline" className="text-[10px] border-border text-muted-foreground">
               v{skill.contentVersion}
             </Badge>
           </div>
@@ -648,7 +648,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
             className={`h-7 px-2 text-xs gap-1 border transition-colors ${
               expanded === "price"
                 ? "border-amber-500/40 text-amber-300 bg-amber-500/10"
-                : "border-white/10 text-muted-foreground hover:text-amber-300"
+                : "border-border text-muted-foreground hover:text-amber-300"
             }`}
             onClick={() => setExpanded(expanded === "price" ? null : "price")}
             data-testid={`button-expand-price-${skill.tokenId}`}
@@ -663,7 +663,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
             className={`h-7 px-2 text-xs gap-1 border transition-colors ${
               expanded === "content"
                 ? "border-primary/40 text-primary bg-primary/10"
-                : "border-white/10 text-muted-foreground hover:text-primary"
+                : "border-border text-muted-foreground hover:text-primary"
             }`}
             onClick={() => setExpanded(expanded === "content" ? null : "content")}
             data-testid={`button-expand-content-${skill.tokenId}`}
@@ -678,7 +678,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
             className={`h-7 px-2 text-xs gap-1 border transition-colors ${
               expanded === "edit"
                 ? "border-violet-500/40 text-violet-300 bg-violet-500/10"
-                : "border-white/10 text-muted-foreground hover:text-violet-300"
+                : "border-border text-muted-foreground hover:text-violet-300"
             }`}
             onClick={() => setExpanded(expanded === "edit" ? null : "edit")}
             data-testid={`button-expand-edit-${skill.tokenId}`}
@@ -693,7 +693,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
             className={`h-7 px-2 text-xs gap-1 border transition-colors ${
               expanded === "curators"
                 ? "border-emerald-500/40 text-emerald-300 bg-emerald-500/10"
-                : "border-white/10 text-muted-foreground hover:text-emerald-300"
+                : "border-border text-muted-foreground hover:text-emerald-300"
             }`}
             onClick={() => setExpanded(expanded === "curators" ? null : "curators")}
             data-testid={`button-expand-curators-${skill.tokenId}`}
@@ -706,7 +706,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
             href={`${ZEROG_SCAN}/nft/${SKILL_NFT_ADDRESS}/${skill.tokenId}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="h-7 px-2 flex items-center text-[10px] text-muted-foreground/40 hover:text-muted-foreground gap-1 border border-white/5 rounded-md"
+            className="h-7 px-2 flex items-center text-[10px] text-muted-foreground/40 hover:text-muted-foreground gap-1 border border-border/60 rounded-md"
             data-testid={`link-scan-${skill.tokenId}`}
           >
             <ExternalLink className="w-2.5 h-2.5" /> Scan
@@ -716,7 +716,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
 
       {/* Expanded: Set Price */}
       {expanded === "price" && (
-        <div className="px-4 pb-4 border-t border-white/5 pt-3">
+        <div className="px-4 pb-4 border-t border-border/60 pt-3">
           <p className="text-xs text-muted-foreground mb-2 font-medium flex items-center gap-1">
             <DollarSign className="w-3 h-3 text-amber-400" /> Set Invocation Price
           </p>
@@ -726,7 +726,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
 
       {/* Expanded: Update Content */}
       {expanded === "content" && (
-        <div className="px-4 pb-4 border-t border-white/5 pt-3">
+        <div className="px-4 pb-4 border-t border-border/60 pt-3">
           <p className="text-xs text-muted-foreground mb-2 font-medium flex items-center gap-1">
             <FileText className="w-3 h-3 text-primary" /> Update Skill Content (skill.md)
           </p>
@@ -736,7 +736,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
 
       {/* Expanded: Edit Info */}
       {expanded === "edit" && (
-        <div className="px-4 pb-4 border-t border-white/5 pt-3">
+        <div className="px-4 pb-4 border-t border-border/60 pt-3">
           <p className="text-xs text-muted-foreground mb-3 font-medium flex items-center gap-1">
             <Pencil className="w-3 h-3 text-violet-400" /> Edit Skill Info
           </p>
@@ -746,7 +746,7 @@ function SkillCard({ skill, onRefresh }: { skill: CreatorSkill; onRefresh: () =>
 
       {/* Expanded: Curators */}
       {expanded === "curators" && (
-        <div className="px-4 pb-4 border-t border-white/5 pt-3">
+        <div className="px-4 pb-4 border-t border-border/60 pt-3">
           <p className="text-xs text-muted-foreground mb-3 font-medium flex items-center gap-1">
             <Users className="w-3 h-3 text-emerald-400" /> Authorized Curators
           </p>
@@ -815,7 +815,7 @@ export default function CreatorSkills({ asPanel = false }: { asPanel?: boolean }
           <Button
             size="sm"
             variant="outline"
-            className="border-white/20 gap-1"
+            className="border-border gap-1"
             onClick={() => void refetch()}
             disabled={isFetching}
             data-testid="button-refresh-creator"
@@ -828,17 +828,17 @@ export default function CreatorSkills({ asPanel = false }: { asPanel?: boolean }
         {/* Stats */}
         {skills.length > 0 && (
           <div className="grid grid-cols-3 gap-3 mb-6">
-            <div className="bg-card border border-white/10 rounded-xl p-4 text-center">
+            <div className="bg-card border border-border rounded-xl p-4 text-center">
               <div className="text-2xl font-bold font-mono">{skills.length}</div>
               <div className="text-xs text-muted-foreground mt-0.5">Owned Skills</div>
             </div>
-            <div className="bg-card border border-white/10 rounded-xl p-4 text-center">
+            <div className="bg-card border border-border rounded-xl p-4 text-center">
               <div className="text-2xl font-bold font-mono text-emerald-400">
                 {skills.filter(s => s.isClaimed).length}
               </div>
               <div className="text-xs text-muted-foreground mt-0.5">Claimed</div>
             </div>
-            <div className="bg-card border border-white/10 rounded-xl p-4 text-center">
+            <div className="bg-card border border-border rounded-xl p-4 text-center">
               <div className="text-2xl font-bold font-mono text-blue-400">
                 {skills.filter(s => !s.isClaimed).length}
               </div>

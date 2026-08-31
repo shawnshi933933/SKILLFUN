@@ -482,7 +482,7 @@ export default function SkillTryPanel({ skillId, skillName, category }: Props) {
     <div className="bg-card border border-primary/20 rounded-2xl overflow-hidden" data-testid="skill-try-panel">
       {/* Header — always visible */}
       <button
-        className="w-full flex items-center justify-between px-5 py-4 hover:bg-black/5 transition-colors"
+        className="w-full flex items-center justify-between px-5 py-4 hover:bg-muted/70 transition-colors"
         onClick={() => setOpen((v) => !v)}
         data-testid="button-toggle-try-panel"
       >
@@ -668,7 +668,7 @@ export default function SkillTryPanel({ skillId, skillName, category }: Props) {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="border-white/20 text-muted-foreground hover:text-foreground gap-1.5"
+                        className="border-border text-muted-foreground hover:text-foreground gap-1.5"
                         onClick={handleReset}
                         data-testid="button-try-again"
                       >

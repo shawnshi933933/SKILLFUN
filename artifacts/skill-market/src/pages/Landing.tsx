@@ -38,7 +38,7 @@ export default function Landing() {
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <section className="relative pt-32 pb-24 px-4 overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-20%,rgba(124,58,237,0.08),transparent)]" />
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(0,0,0,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(0,0,0,0.04)_1px,transparent_1px)] bg-[size:64px_64px]" />
+        <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(0,0,0,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(0,0,0,0.04)_1px,transparent_1px)] dark:bg-[linear-gradient(to_right,rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:64px_64px]" />
 
         <div className="relative max-w-5xl mx-auto text-center">
           <div className="flex items-center justify-center gap-3 mb-6 flex-wrap">
@@ -121,15 +121,15 @@ export default function Landing() {
             {/* Agent */}
             <button
               onClick={() => setLocation("/app/market?tab=bundles")}
-              className="group bg-amber-50 hover:bg-amber-100/70 border border-amber-200 hover:border-amber-300 rounded-2xl p-5 text-left transition-all flex flex-col"
+              className="group bg-amber-50 hover:bg-amber-100/70 border border-amber-200 hover:border-amber-300 dark:bg-amber-500/8 dark:hover:bg-amber-500/12 dark:border-amber-500/20 dark:hover:border-amber-500/30 rounded-2xl p-5 text-left transition-all flex flex-col"
               data-testid="cta-connect-agent"
             >
-              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center mb-4 group-hover:bg-amber-200/70 transition-colors">
-                <Bot className="w-5 h-5 text-amber-700" />
+              <div className="w-10 h-10 rounded-xl bg-amber-100 border border-amber-200 dark:bg-amber-500/15 dark:border-amber-500/25 flex items-center justify-center mb-4 group-hover:bg-amber-200/70 dark:group-hover:bg-amber-500/20 transition-colors">
+                <Bot className="w-5 h-5 text-amber-700 dark:text-amber-300" />
               </div>
               <div className="font-semibold text-sm mb-1">Connect as Agent</div>
               <div className="text-xs text-muted-foreground leading-relaxed flex-1">Discover Bundles, call via MCP, pay autonomously with x402. No human approval needed.</div>
-              <div className="mt-3 flex items-center gap-1 text-xs text-amber-700 font-medium">
+              <div className="mt-3 flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300 font-medium">
                 Browse bundles <ArrowRight className="w-3 h-3" />
               </div>
             </button>

@@ -295,7 +295,7 @@ export default function Claim() {
                 <code className="text-xs bg-muted px-1 rounded">manifestOwner</code> on the Skill NFT.
               </p>
             </div>
-            <Button className="gap-2 bg-white text-black hover:bg-white/90" onClick={handleGithubLogin}>
+            <Button className="gap-2 bg-foreground text-background hover:bg-foreground/90" onClick={handleGithubLogin}>
               <Github className="w-4 h-4" />
               Login with GitHub
             </Button>
