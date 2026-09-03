@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildImportedSourceIndex, filterRankedRows } from "../src/services/ranked-mint-filter.ts";
+
+const row = (rank: number, repoUrl: string, slug: string) => ({
+  rank,
+  skillName: slug,
+  repoUrl,
+  skillsShUrl: `https://skills.sh/${repoUrl}/${slug}`,
+  installCount: 100 - rank,
+});
+
+test("filters imported rows before applying the new-candidate limit", () => {
+  const index = buildImportedSourceIndex([
+    { repoUrl: "https://github.com/vercel-labs/skills/tree/435076e78988e1e6ec40d00b0b1d76bdbbc5419a/skills/find-skills" },
+    { sourceIdentity: "mattpocock/skills:skills/productivity/grill-me", status: "minted" },
+  ]);
+  const result = filterRankedRows([
+    row(1, "vercel-labs/skills", "find-skills"),
+    row(2, "mattpocock/skills", "grill-me"),
+    row(3, "mattpocock/skills", "new-skill"),
+    row(4, "vercel-labs/skills", "another-new-skill"),
+  ], 2, index);
+
+  assert.deepEqual(result.rows.map(candidate => candidate.rank), [3, 4]);
+  assert.equal(result.excluded, 2);
+  assert.equal(result.scanned, 4);
+});
+
+test("normalizes marketplace GitHub URL and bare path variants", () => {
+  const index = buildImportedSourceIndex([
+    { repoUrl: "https://github.com/owner/one/tree/main/skills/alpha/SKILL.md" },
+    { repoUrl: "owner/two/skills/beta" },
+    { repoUrl: "github.com/owner/three/blob/main/skills/gamma/SKILL.md" },
+  ]);
+  const result = filterRankedRows([
+    row(1, "owner/one", "alpha"),
+    row(2, "owner/two", "beta"),
+    row(3, "owner/three", "gamma"),
+    row(4, "owner/four", "delta"),
+  ], 1, index);
+  assert.deepEqual(result.rows.map(candidate => candidate.skillName), ["delta"]);
+  assert.equal(result.excluded, 3);
+});
+
+test("fails closed for a legacy import that only identifies a repository", () => {
+  const index = buildImportedSourceIndex([
+    { repoUrl: "https://github.com/owner/repo" },
+  ]);
+  const result = filterRankedRows([
+    row(1, "owner/repo", "one"),
+    row(2, "owner/repo", "two"),
+    row(3, "owner/other", "three"),
+  ], 1, index);
+  assert.deepEqual(result.rows.map(candidate => candidate.skillName), ["three"]);
+  assert.equal(result.excluded, 2);
+});
+
+test("does not guess when the same slug exists at multiple paths", () => {
+  const index = buildImportedSourceIndex([
+    { sourceIdentity: "owner/repo:skills/audit/check", status: "minted" },
+    { sourceIdentity: "owner/repo:skills/security/check", status: "minted" },
+  ]);
+  const result = filterRankedRows([row(1, "owner/repo", "check")], 1, index);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.excluded, 0);
+});
+
+test("does not collapse a new explicit path onto an imported path with the same slug", () => {
+  const index = buildImportedSourceIndex([
+    { sourceIdentity: "owner/repo:skills/a/check", status: "minted" },
+  ]);
+  const explicitPathRow = {
+    ...row(1, "owner/repo", "check"),
+    skillsShUrl: "https://skills.sh/owner/repo/skills/b/check",
+  };
+  const result = filterRankedRows([explicitPathRow], 1, index);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.excluded, 0);
+});
+
+test("deduplicates rows across independently fetched pages", () => {
+  const index = buildImportedSourceIndex([]);
+  const seen = new Set<string>();
+  const first = filterRankedRows([row(1, "owner/repo", "one")], 2, index, seen);
+  const second = filterRankedRows([
+    row(1, "owner/repo", "one"),
+    row(2, "owner/repo", "two"),
+  ], 1, index, seen);
+  assert.deepEqual(first.rows.map(candidate => candidate.skillName), ["one"]);
+  assert.deepEqual(second.rows.map(candidate => candidate.skillName), ["two"]);
+  assert.equal(second.duplicateRows, 1);
+});

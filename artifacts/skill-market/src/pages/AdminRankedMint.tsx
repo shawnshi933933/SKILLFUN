@@ -292,7 +292,7 @@ export default function AdminRankedMint() {
             )}
             {overview.runs.map(run => {
               const total = run.minted + run.failed + run.skipped;
-              const progress = run.limit > 0 ? (total / run.limit) * 100 : 0;
+              const progress = run.target > 0 ? (total / run.target) * 100 : 100;
               return (
                 <button 
                   key={run.id} 
@@ -308,7 +308,7 @@ export default function AdminRankedMint() {
                     <StatusBadge status={run.status} className="px-1.5 py-0 border-none bg-transparent" />
                   </div>
                   <div className="text-[11px] text-muted-foreground flex justify-between font-medium">
-                    <span>{run.limit} limit</span>
+                    <span>{run.target} new / {run.limit} requested</span>
                     <span>{Math.round(progress)}%</span>
                   </div>
                   <Progress value={progress} className="h-1.5 mt-2 bg-muted-foreground/10" />
@@ -384,9 +384,12 @@ export default function AdminRankedMint() {
                 <div>
                   <p className="text-muted-foreground text-xs uppercase tracking-wider font-semibold mb-2">Progress</p>
                   <p className="font-semibold text-xl tabular-nums">
-                    {runDetail.minted + runDetail.failed + runDetail.skipped} <span className="text-muted-foreground text-sm font-medium">/ {runDetail.limit}</span>
+                    {runDetail.minted + runDetail.failed + runDetail.skipped} <span className="text-muted-foreground text-sm font-medium">/ {runDetail.target}</span>
                   </p>
-                  <Progress value={((runDetail.minted + runDetail.failed + runDetail.skipped) / runDetail.limit) * 100} className="h-1.5 mt-2 bg-muted" />
+                  <Progress value={runDetail.target > 0 ? ((runDetail.minted + runDetail.failed + runDetail.skipped) / runDetail.target) * 100 : 100} className="h-1.5 mt-2 bg-muted" />
+                  {runDetail.target !== runDetail.limit && (
+                    <p className="mt-1 text-[10px] text-muted-foreground">{runDetail.target} new candidates from {runDetail.limit} requested</p>
+                  )}
                 </div>
                 <div>
                   <p className="text-muted-foreground text-xs uppercase tracking-wider font-semibold mb-2">Staged</p>

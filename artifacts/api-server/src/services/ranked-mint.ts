@@ -20,6 +20,7 @@ import {
   getBatchMintAccount, getBatchMintSignerStatus, isBatchMintSignerConfigured,
 } from "./wallet.js";
 import { getAddresses } from "@workspace/abi";
+import { buildImportedSourceIndex, filterRankedRows } from "./ranked-mint-filter.js";
 import {
   getMarketplaceTagVocabulary,
   refreshMarketplaceTagVocabulary,
@@ -47,16 +48,41 @@ async function getRun(id: string) {
   return run;
 }
 
+async function getImportedSourceRecords() {
+  const [skills, candidates] = await Promise.all([
+    db.select({ repoUrl: skillsTable.repoUrl, manifestOwner: skillsTable.manifestOwner }).from(skillsTable),
+    db.select({
+      repoUrl: rankedMintCandidatesTable.repoUrl,
+      sourceIdentity: rankedMintCandidatesTable.sourceIdentity,
+      skillPath: rankedMintCandidatesTable.skillPath,
+      status: rankedMintCandidatesTable.status,
+    }).from(rankedMintCandidatesTable),
+  ]);
+  return [...skills, ...candidates];
+}
+
 export async function createRankedMintRun(input: { limit: number; budgetWei?: string; createdBy: string }) {
   if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 10000) throw new Error("limit must be an integer from 1 through 10000");
   const budget = input.budgetWei ? BigInt(input.budgetWei) : DEFAULT_BUDGET;
   if (budget <= 0n) throw new Error("budget must be positive");
   const oidc = process.env.VERCEL_OIDC_TOKEN?.trim();
+  const importedIndex = buildImportedSourceIndex(await getImportedSourceRecords());
   let rows: ReturnType<typeof parseSkillsShHtml> = [];
   let source = SOURCE;
+  let scanned = 0;
+  let excluded = 0;
+  let duplicateRows = 0;
+  const seenRows = new Set<string>();
+  const selectNewRows = (batch: ReturnType<typeof parseSkillsShHtml>) => {
+    const result = filterRankedRows(batch, input.limit - rows.length, importedIndex, seenRows);
+    rows.push(...result.rows);
+    scanned += result.scanned;
+    excluded += result.excluded;
+    duplicateRows += result.duplicateRows;
+  };
   if (oidc) {
-    const perPage = Math.min(500, Math.max(1, input.limit));
-    for (let page = 0; rows.length < input.limit; page++) {
+    const perPage = 500;
+    for (let page = 0; rows.length < input.limit && page < 100; page++) {
       const url = `https://skills.sh/api/v1/skills?view=all-time&page=${page}&per_page=${perPage}`;
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${oidc}`, "User-Agent": "skillfun-ranked-mint" },
@@ -64,17 +90,17 @@ export async function createRankedMintRun(input: { limit: number; budgetWei?: st
       });
       if (!response.ok) throw new Error(`skills.sh API snapshot failed (${response.status})`);
       const parsed = parseSkillsShApi(await response.json(), page, perPage);
-      rows.push(...parsed);
+      selectNewRows(parsed);
       if (parsed.length < perPage) break;
     }
     source = "https://skills.sh/api/v1/skills?view=all-time";
   } else {
     const response = await fetch(SOURCE, { headers: { "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
     if (!response.ok) throw new Error(`skills.sh snapshot failed (${response.status})`);
-    rows = parseSkillsShHtml(await response.text()).slice(0, input.limit);
+    selectNewRows(parseSkillsShHtml(await response.text()));
     source = `${SOURCE} (HTML fallback; API OIDC not configured)`;
   }
-  const deduped = [...new Map(rows.map(row => [row.sourceId ?? `${row.repoUrl}:${row.skillsShUrl}`, row])).values()].slice(0, input.limit);
+  const deduped = rows.slice(0, input.limit);
   const id = `rmr_${nanoid()}`;
   await db.transaction(async tx => {
     await tx.insert(rankedMintRunsTable).values({ id, source, snapshotAt: new Date(), limit: input.limit, target: deduped.length, budgetLimitWei: budget.toString(), createdBy: input.createdBy });
@@ -85,7 +111,14 @@ export async function createRankedMintRun(input: { limit: number; budgetWei?: st
       skillsShUrl: r.skillsShUrl, installCount: r.installCount,
     })));
   });
-  await addEvent(id, "snapshot", `Persisted ${deduped.length}/${input.limit} ranked rows${deduped.length < input.limit ? "; source shortfall" : ""}`);
+  const detail = [
+    `Persisted ${deduped.length}/${input.limit} new ranked rows`,
+    `scanned ${scanned}`,
+    `excluded ${excluded} already imported`,
+    duplicateRows ? `deduplicated ${duplicateRows}` : "",
+    deduped.length < input.limit ? "source shortfall" : "",
+  ].filter(Boolean).join("; ");
+  await addEvent(id, "snapshot", detail);
   return getRun(id);
 }
 
@@ -204,11 +237,16 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
     if (redFlag) return skip(candidate, `Security review rejected content (${redFlag})`);
     const sha = crypto.createHash("sha256").update(file).digest("hex");
     const identity = `${repo.canonical}:${path.toLowerCase()}`;
-    const duplicate = await db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable)
-      .where(and(eq(rankedMintCandidatesTable.sourceIdentity, identity), ne(rankedMintCandidatesTable.id, candidate.id))).limit(1);
+    const [duplicate, duplicateContent] = await Promise.all([
+      db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable)
+        .where(and(eq(rankedMintCandidatesTable.sourceIdentity, identity), ne(rankedMintCandidatesTable.id, candidate.id))).limit(1),
+      db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable)
+        .where(and(eq(rankedMintCandidatesTable.contentSha256, sha), ne(rankedMintCandidatesTable.id, candidate.id))).limit(1),
+    ]);
     const canonicalSource = `${repo.canonical}/tree/${commit}/${path.replace(/\/?SKILL\.md$/i, "")}`.replace(/\/$/, "");
     const existingSkill = await db.select({ id: skillsTable.skillId }).from(skillsTable).where(eq(skillsTable.repoUrl, canonicalSource)).limit(1);
     if (duplicate.length || existingSkill.length) return skip(candidate, "Canonical source already imported");
+    if (duplicateContent.length) return skip(candidate, "Identical Skill content already imported");
     let vocabulary: string[];
     try {
       vocabulary = getMarketplaceTagVocabulary();
