@@ -34,6 +34,7 @@ API_BASE_URL = "https://skillfun.ai"
 FRONTEND_URL = "https://skillfun.ai"
 ADMIN_WALLET_ADDRESS = "0xc56f7063fd6d199ccc443dbbf4283be602d46343"
 ORACLE_OWNER_ADDRESS = "0xc56f7063fd6d199ccc443dbbf4283be602d46343"
+COMMUNITY_MINT_ALLOW_DEPLOYER_FALLBACK = "true"
 
 [nix]
 channel = "stable-25_05"

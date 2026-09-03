@@ -11,6 +11,7 @@ const CHAIN_ID = 16661;
 const STORAGE_SIGNER_ENV = "STORAGE_UPLOADER_PRIVATE_KEY";
 const ADMIN_SIGNER_ENV = "ADMIN_PRIVATE_KEY";
 const BATCH_MINT_SIGNER_ENV = "COMMUNITY_MINT_PRIVATE_KEY";
+const ALLOW_DEPLOYER_BATCH_MINT_ENV = "COMMUNITY_MINT_ALLOW_DEPLOYER_FALLBACK";
 
 function normalizePrivateKey(raw: string | undefined, envName: string): `0x${string}` {
   if (!raw) throw new Error(`${envName} env var is not set`);
@@ -152,11 +153,21 @@ export function getAdminWalletClient() {
 }
 
 export function getBatchMintPrivateKey(): `0x${string}` {
-  return normalizePrivateKey(process.env[BATCH_MINT_SIGNER_ENV], BATCH_MINT_SIGNER_ENV);
+  const dedicated = process.env[BATCH_MINT_SIGNER_ENV];
+  if (dedicated) return normalizePrivateKey(dedicated, BATCH_MINT_SIGNER_ENV);
+  if (process.env[ALLOW_DEPLOYER_BATCH_MINT_ENV] === "true" && process.env.DEPLOYER_PRIVATE_KEY) {
+    return normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY, "DEPLOYER_PRIVATE_KEY");
+  }
+  throw new Error(
+    `${BATCH_MINT_SIGNER_ENV} is required before live execution (or explicitly enable ${ALLOW_DEPLOYER_BATCH_MINT_ENV}=true)`,
+  );
 }
 
 export function isBatchMintSignerConfigured(): boolean {
-  return Boolean(process.env[BATCH_MINT_SIGNER_ENV]);
+  return Boolean(
+    process.env[BATCH_MINT_SIGNER_ENV] ||
+    (process.env[ALLOW_DEPLOYER_BATCH_MINT_ENV] === "true" && process.env.DEPLOYER_PRIVATE_KEY),
+  );
 }
 
 export function getBatchMintAccount() {
@@ -206,7 +217,11 @@ export async function assertBatchMintSignerIsLowPrivilege(): Promise<void> {
   const account = getBatchMintAccount();
   if (getStorageUploaderSignerSource()) {
     const storage = getStorageUploaderAccount();
-    if (storage.address.toLowerCase() === account.address.toLowerCase()) {
+    const explicitDeployerException =
+      process.env[ALLOW_DEPLOYER_BATCH_MINT_ENV] === "true" &&
+      !process.env[BATCH_MINT_SIGNER_ENV] &&
+      Boolean(process.env.DEPLOYER_PRIVATE_KEY);
+    if (storage.address.toLowerCase() === account.address.toLowerCase() && !explicitDeployerException) {
       throw new Error("Community Mint signer must not reuse the 0G Storage uploader wallet");
     }
   }
@@ -243,7 +258,9 @@ export async function getBatchMintSignerStatus(): Promise<{
       address: account.address,
       balance0G: balance.toString(),
       lowPrivilege: true,
-      detail: "Dedicated low-privilege Community Mint signer is ready.",
+      detail: process.env[BATCH_MINT_SIGNER_ENV]
+        ? "Dedicated low-privilege Community Mint signer is ready."
+        : "Explicit deployer-wallet Community Mint exception is active; management roles were checked.",
     };
   } catch (error) {
     let address: string | null = null;

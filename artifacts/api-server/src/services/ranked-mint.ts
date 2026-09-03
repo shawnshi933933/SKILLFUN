@@ -251,7 +251,11 @@ async function reconcileSubmittedMints(runId: string) {
 
 export async function executeRankedMint(runId: string, mode: "sample" | "continue", requested = 1) {
   const run = await getRun(runId);
-  if (!isBatchMintSignerConfigured()) throw new Error("COMMUNITY_MINT_PRIVATE_KEY is required before live execution");
+  if (!isBatchMintSignerConfigured()) {
+    throw new Error(
+      "COMMUNITY_MINT_PRIVATE_KEY is required before live execution (or explicitly enable COMMUNITY_MINT_ALLOW_DEPLOYER_FALLBACK=true)",
+    );
+  }
   await assertBatchMintSignerIsLowPrivilege();
   const storageAccount = getStorageUploaderAccount();
   const [batchBalance, storageBalance] = await Promise.all([
@@ -321,6 +325,17 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
         const uploaded = await uploadSkillManifest({ skillId, repoUrl: candidate.repoUrl, name: candidate.skillName, ...(candidate.aiMeta as object) }, content);
         if (!uploaded.uploaded) throw new Error("Storage upload was not confirmed; refusing fallback hash");
         uri = uploaded.skillUri; root = uploaded.rootHash; aesKey = uploaded.aesKey; txSeq = uploaded.txSeq;
+        // The candidate's skill_id is a foreign key. Persist the parent Skill
+        // before recording the confirmed upload on the claimed candidate.
+        await db.insert(skillsTable).values({
+          skillId,
+          repoUrl: candidate.repoUrl,
+          manifestOwner: candidate.repoUrl,
+          skillUri: uri,
+          rootHash: root,
+          aesKey,
+          meta: { ...(candidate.aiMeta as object), rankedMintRunId: runId },
+        }).onConflictDoNothing();
         // Keep the row exclusively claimed. It must never become claimable
         // between a confirmed upload and transaction submission.
         await db.update(rankedMintCandidatesTable).set({ skillId, skillUri: uri, rootHash: root, aesKey, storageTxSeq: txSeq, status: "minting", updatedAt: new Date() }).where(eq(rankedMintCandidatesTable.id, candidate.id));

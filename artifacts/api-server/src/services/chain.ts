@@ -260,7 +260,20 @@ export async function mintSkillOnChain(
     if (onSubmitted) await onSubmitted(txHash);
 
     logger.info({ txHash, repoUrl }, "registerSkill tx submitted, waiting for receipt…");
-    const receipt = await publicCl.waitForTransactionReceipt({ hash: txHash, timeout: 60_000 });
+    const deadline = Date.now() + 60_000;
+    let receipt: Awaited<ReturnType<typeof publicCl.getTransactionReceipt>> | null = null;
+    while (Date.now() < deadline) {
+      try {
+        receipt = await publicCl.getTransactionReceipt({ hash: txHash });
+        break;
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "TransactionReceiptNotFoundError") throw error;
+        await new Promise(resolve => setTimeout(resolve, 3_000));
+      }
+    }
+    if (!receipt) {
+      throw new Error(`Transaction submitted but receipt is still pending after 60 seconds — tx: ${txHash}`);
+    }
 
     if (receipt.status !== "success") {
       throw new Error(`registerSkill reverted — tx: ${txHash}`);

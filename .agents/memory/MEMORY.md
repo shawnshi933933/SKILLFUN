@@ -6,4 +6,6 @@
 - [Create Skill flow](create-skill-flow.md) — validate the Skill source before asking users to prove or choose ownership.
 - [Manifest analysis transport](manifest-analysis-transport.md) — raw Skill files must stay server-side during AI analysis; production edge filters can reject their POST bodies.
 - [Signer role separation](signer-role-separation.md) — Storage upload keys must never be reusable for NFT or Oracle governance actions.
+- [Ranked Mint signer exception](ranked-mint-signer-exception.md) — deployer fallback is allowed only by explicit opt-in plus live management-role checks.
+- [Ranked Mint side-effect recovery](ranked-mint-side-effect-recovery.md) — persist parent records before FK children and reconcile submitted hashes instead of retrying.
 - [0G Router model permissions](0g-router-model-permissions.md) — `/models` is a public catalog; verify access with bounded completion probes and cache only successful models.
