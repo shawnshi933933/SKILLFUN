@@ -2,7 +2,7 @@
 /** Operational CLI. It deliberately calls the same durable service as admin routes. */
 import {
   createRankedMintRun, dryRunRankedMint, executeRankedMint, pauseRankedMint,
-  rankedMintReport, retryRankedMintCandidate,
+  rankedMintReport, retryRankedMintCandidate, retryRankedMintRun,
 } from "../services/ranked-mint.js";
 
 const [command, id, ...args] = process.argv.slice(2);
@@ -25,7 +25,8 @@ async function main() {
     case "continue": console.log(JSON.stringify(await executeRankedMint(required(id), "continue", Number(option("batch-size", "100"))), null, 2)); break;
     case "pause": await pauseRankedMint(required(id)); console.log("paused"); break;
     case "retry": console.log(JSON.stringify(await retryRankedMintCandidate(required(id), required(option("candidate"))), null, 2)); break;
-    default: throw new Error("Usage: ranked-mint <create|status|dry-run|sample|continue|pause|retry|report> [run-id]");
+    case "retry-all": console.log(JSON.stringify(await retryRankedMintRun(required(id)), null, 2)); break;
+    default: throw new Error("Usage: ranked-mint <create|status|dry-run|sample|continue|pause|retry|retry-all|report> [run-id]");
   }
 }
 function required(value: string | undefined): string { if (!value) throw new Error("run id is required"); return value; }

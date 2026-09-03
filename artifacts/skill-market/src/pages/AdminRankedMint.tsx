@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import {
   Activity, Beaker, CheckCircle2, Download, Loader2, Pause, Play, RefreshCw, Server, Terminal
@@ -77,7 +77,7 @@ function Metric({ label, value, sub, tone = "primary" }: { label: string; value:
 }
 
 export default function AdminRankedMint() {
-  const { isConnected } = useAccount();
+  const { address, isConnected } = useAccount();
   const sign = useEip712Sign();
   const { toast } = useToast();
   
@@ -92,13 +92,46 @@ export default function AdminRankedMint() {
   const [newLimit, setNewLimit] = useState<number>(10);
   const [newBudget, setNewBudget] = useState<string>("100");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [sessionLoading, setSessionLoading] = useState(false);
+  const authorizationWalletRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isConnected || !address) {
+      authorizationWalletRef.current = null;
+      setSessionReady(false);
+      return;
+    }
+    const wallet = address.toLowerCase();
+    if (authorizationWalletRef.current === wallet) return;
+    authorizationWalletRef.current = wallet;
+    let cancelled = false;
+    setSessionLoading(true);
+    void (async () => {
+      try {
+        const existing = await rankedMintApi.sessionStatus();
+        if (existing.authorized && existing.walletAddress?.toLowerCase() === wallet) {
+          if (!cancelled) setSessionReady(true);
+          return;
+        }
+        const sig = await sign("admin:ranked-mint-session");
+        await rankedMintApi.authorizeSession(sig);
+        if (!cancelled) setSessionReady(true);
+      } catch (error) {
+        authorizationWalletRef.current = null;
+        if (!cancelled) toast({ title: "Ranked Mint authorization failed", description: String(error), variant: "destructive" });
+      } finally {
+        if (!cancelled) setSessionLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [address, isConnected, sign, toast]);
 
   const loadOverview = useCallback(async () => {
-    if (!isConnected) return;
+    if (!sessionReady) return;
     setLoading(true);
     try {
-      const sig = await sign("admin:ranked-mint-read");
-      const data = await rankedMintApi.overview(sig);
+      const data = await rankedMintApi.overview();
       setOverview(data);
       if (data.runs.length > 0 && !selectedRunId) {
         setSelectedRunId(data.runs[0].id);
@@ -108,22 +141,21 @@ export default function AdminRankedMint() {
     } finally {
       setLoading(false);
     }
-  }, [isConnected, sign, toast]);
+  }, [sessionReady, toast]);
 
   useEffect(() => { loadOverview(); }, [loadOverview]);
 
   const loadRunDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      const sig = await sign("admin:ranked-mint-read");
-      const data = await rankedMintApi.getRun(id, sig);
+      const data = await rankedMintApi.getRun(id);
       setRunDetail(data.run);
     } catch (err) {
       toast({ title: "Failed to load run details", variant: "destructive" });
     } finally {
       setDetailLoading(false);
     }
-  }, [sign, toast]);
+  }, [toast]);
 
   useEffect(() => {
     if (selectedRunId) loadRunDetail(selectedRunId);
@@ -141,9 +173,8 @@ export default function AdminRankedMint() {
   const handleCreateRun = async () => {
     try {
       setActionLoading("create");
-      const sig = await sign("admin:ranked-mint-write");
       const wei = toWei(newBudget);
-      const data = await rankedMintApi.createRun(newLimit, wei, sig);
+      const data = await rankedMintApi.createRun(newLimit, wei);
       toast({ title: "Import run created" });
       setNewRunOpen(false);
       await loadOverview();
@@ -155,14 +186,11 @@ export default function AdminRankedMint() {
     }
   };
 
-  const handleAction = async (action: "dryRun" | "startSample" | "continueRun" | "pauseRun" | "retryRun") => {
+  const handleAction = async (action: "dryRun" | "startRun" | "continueRun" | "pauseRun" | "retryRun") => {
     if (!selectedRunId) return;
     try {
       setActionLoading(action);
-      const sig = await sign("admin:ranked-mint-write");
-      const data = action === "startSample"
-        ? await rankedMintApi.startSample(selectedRunId, sig, 1)
-        : await rankedMintApi[action](selectedRunId, sig);
+      const data = await rankedMintApi[action](selectedRunId);
       setRunDetail(data.run);
       toast({ title: "Action executed" });
       loadOverview();
@@ -177,8 +205,7 @@ export default function AdminRankedMint() {
     if (!selectedRunId) return;
     try {
       setActionLoading("download");
-      const sig = await sign("admin:ranked-mint-read");
-      const blob = await rankedMintApi.downloadReport(selectedRunId, sig);
+      const blob = await rankedMintApi.downloadReport(selectedRunId);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -196,8 +223,7 @@ export default function AdminRankedMint() {
     if (!selectedRunId) return;
     try {
       setActionLoading(candidateId);
-      const sig = await sign("admin:ranked-mint-write");
-      const data = await rankedMintApi.retryCandidate(selectedRunId, candidateId, sig);
+      const data = await rankedMintApi.retryCandidate(selectedRunId, candidateId);
       setRunDetail(data.run);
       toast({ title: "Candidate rechecked" });
       void loadOverview();
@@ -208,7 +234,7 @@ export default function AdminRankedMint() {
     }
   };
 
-  if (loading && !overview) {
+  if ((sessionLoading || loading) && !overview) {
     return <div className="py-20 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-muted-foreground" /></div>;
   }
 
@@ -322,8 +348,8 @@ export default function AdminRankedMint() {
                     </Button>
                   )}
                   {runDetail.status === "ready" && (
-                    <Button onClick={() => handleAction("startSample")} disabled={!!actionLoading} size="sm" className="shadow-sm">
-                      {actionLoading === "startSample" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Activity className="w-4 h-4 mr-2"/>} Mint 1 Sample
+                    <Button onClick={() => handleAction("startRun")} disabled={!!actionLoading} size="sm" className="shadow-sm">
+                      {actionLoading === "startRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Activity className="w-4 h-4 mr-2"/>} Start Batch
                     </Button>
                   )}
                   {runDetail.status === "paused" && (

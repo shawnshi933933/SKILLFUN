@@ -8,4 +8,6 @@
 - [Signer role separation](signer-role-separation.md) — Storage upload keys must never be reusable for NFT or Oracle governance actions.
 - [Ranked Mint signer exception](ranked-mint-signer-exception.md) — deployer fallback is allowed only by explicit opt-in plus live management-role checks.
 - [Ranked Mint side-effect recovery](ranked-mint-side-effect-recovery.md) — persist parent records before FK children and reconcile submitted hashes instead of retrying.
+- [Ranked Mint control sessions](ranked-mint-control-sessions.md) — one wallet proof opens a scoped, expiring admin session; polling and server-run batches must not request repeated signatures.
+- [GitHub Skill snapshots](github-skill-snapshots.md) — discover nested SKILL.md files from immutable codeload archives, not anonymous GitHub tree/content API calls.
 - [0G Router model permissions](0g-router-model-permissions.md) — `/models` is a public catalog; verify access with bounded completion probes and cache only successful models.

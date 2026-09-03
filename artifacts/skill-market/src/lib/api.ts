@@ -791,39 +791,44 @@ export interface RankedMintOverview {
 }
 
 export const rankedMintApi = {
-  overview: (sigHeader: string) =>
-    apiFetch<RankedMintOverview>("/admin/ranked-mint/overview", { headers: { "X-Wallet-Signature": sigHeader } }),
-  createRun: (limit: number, budgetW0G: string, sigHeader: string) =>
+  sessionStatus: () =>
+    apiFetch<{ authorized: boolean; walletAddress: string | null; expiresAt: string | null }>("/admin/ranked-mint/session"),
+  authorizeSession: (sigHeader: string) =>
+    apiFetch<{ authorized: boolean; walletAddress: string; expiresAt: string }>("/admin/ranked-mint/session", {
+      method: "POST",
+      headers: { "X-Wallet-Signature": sigHeader },
+    }),
+  overview: () =>
+    apiFetch<RankedMintOverview>("/admin/ranked-mint/overview"),
+  createRun: (limit: number, budgetW0G: string) =>
     apiFetch<{ run: RankedMintRunSummary }>("/admin/ranked-mint/runs", {
       method: "POST",
-      headers: { "X-Wallet-Signature": sigHeader },
       body: JSON.stringify({ limit, budgetW0G }),
     }),
-  getRun: (id: string, sigHeader: string) =>
-    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}`, { headers: { "X-Wallet-Signature": sigHeader } }),
-  dryRun: (id: string, sigHeader: string) =>
-    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/dry-run`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
-  startSample: (id: string, sigHeader: string, sampleSize = 1) =>
+  getRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}`),
+  dryRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/dry-run`, { method: "POST" }),
+  startSample: (id: string, sampleSize = 1) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/start-sample`, {
       method: "POST",
-      headers: { "X-Wallet-Signature": sigHeader },
       body: JSON.stringify({ sampleSize }),
     }),
-  continueRun: (id: string, sigHeader: string) =>
-    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/continue`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
-  pauseRun: (id: string, sigHeader: string) =>
-    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/pause`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
-  retryRun: (id: string, sigHeader: string) =>
-    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/retry`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
-  retryCandidate: (id: string, candidateId: string, sigHeader: string) =>
+  startRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/start`, { method: "POST" }),
+  continueRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/continue`, { method: "POST" }),
+  pauseRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/pause`, { method: "POST" }),
+  retryRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/retry`, { method: "POST" }),
+  retryCandidate: (id: string, candidateId: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/candidates/${candidateId}/retry`, {
       method: "POST",
-      headers: { "X-Wallet-Signature": sigHeader },
     }),
-  downloadReport: async (id: string, sigHeader: string) => {
+  downloadReport: async (id: string) => {
     const res = await fetch(`${API_BASE}/admin/ranked-mint/runs/${id}/report?format=csv`, {
       credentials: "include",
-      headers: { "X-Wallet-Signature": sigHeader },
     });
     if (!res.ok) throw new Error("Failed to download report");
     return res.blob();

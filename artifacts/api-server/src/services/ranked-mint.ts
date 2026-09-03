@@ -3,6 +3,7 @@
  * Raw SKILL.md bytes only live in memory; they are never put in ranked tables.
  */
 import crypto from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { nanoid } from "nanoid";
 import { parseEther } from "viem";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
@@ -19,7 +20,11 @@ import {
   getBatchMintAccount, getBatchMintSignerStatus, isBatchMintSignerConfigured,
 } from "./wallet.js";
 import { getAddresses } from "@workspace/abi";
-import { getMarketplaceTagVocabulary } from "./tag-vocabulary.js";
+import {
+  getMarketplaceTagVocabulary,
+  refreshMarketplaceTagVocabulary,
+  TagVocabularyUnavailableError,
+} from "./tag-vocabulary.js";
 
 const SOURCE = "https://skills.sh/";
 const DEFAULT_BUDGET = parseEther("100");
@@ -32,17 +37,6 @@ export { parseSkillsShApi, parseSkillsShHtml, scanSkillContent, selectSkillManif
 function canonicalRepo(repo: string): { owner: string; repo: string; canonical: string } | null {
   const m = repo.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/|$)/);
   return m ? { owner: m[1], repo: m[2], canonical: `${m[1].toLowerCase()}/${m[2].toLowerCase()}` } : null;
-}
-async function githubJson(url: string): Promise<any> {
-  const response = await fetch(url, { headers: { Accept: "application/vnd.github+json", "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
-  if (!response.ok) {
-    const reset = Number(response.headers.get("x-ratelimit-reset"));
-    const suffix = response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0" && Number.isFinite(reset)
-      ? `; anonymous API limit resets at ${new Date(reset * 1000).toISOString()}`
-      : "";
-    throw new Error(`GitHub returned ${response.status}${suffix}`);
-  }
-  return response.json();
 }
 async function addEvent(runId: string, label: string, detail?: string, candidateId?: string) {
   await db.insert(rankedMintEventsTable).values({ id: nanoid(), runId, candidateId, label, detail });
@@ -101,23 +95,94 @@ export async function failRankedMintRun(runId: string, error: unknown) {
   await addEvent(runId, "run_failed", detail.slice(0, 1000));
 }
 
-type RepoSnapshot = { info: any; commit: string; paths: string[] };
+type RepoSnapshot = {
+  commit: string;
+  paths: string[];
+  files: Map<string, string>;
+  license: string;
+  licensePath: string | null;
+};
 const repoSnapshotCache = new Map<string, Promise<RepoSnapshot>>();
+
+function tarString(buffer: Buffer, start: number, length: number): string {
+  return buffer.subarray(start, start + length).toString("utf8").replace(/\0.*$/s, "");
+}
+
+function parseRepositoryArchive(compressed: Buffer): { paths: string[]; files: Map<string, string> } {
+  const archive = gunzipSync(compressed, { maxOutputLength: 96 * 1024 * 1024 });
+  const paths: string[] = [];
+  const files = new Map<string, string>();
+  for (let offset = 0; offset + 512 <= archive.length;) {
+    const header = archive.subarray(offset, offset + 512);
+    if (header.every(byte => byte === 0)) break;
+    const rawName = `${tarString(header, 345, 155)}${tarString(header, 345, 155) ? "/" : ""}${tarString(header, 0, 100)}`;
+    const size = Number.parseInt(tarString(header, 124, 12).trim() || "0", 8);
+    const type = tarString(header, 156, 1);
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error("Invalid GitHub archive entry");
+    const contentStart = offset + 512;
+    const contentEnd = contentStart + size;
+    if (contentEnd > archive.length) throw new Error("Truncated GitHub archive");
+    const path = rawName.split("/").slice(1).join("/");
+    if (path && (type === "" || type === "0")) {
+      paths.push(path);
+      if (
+        /(^|\/)SKILL\.md$/i.test(path) ||
+        /(^|\/)(LICENSE|LICENSE\.md|LICENSE\.txt|COPYING)$/i.test(path)
+      ) {
+        files.set(path, archive.subarray(contentStart, contentEnd).toString("utf8"));
+      }
+    }
+    offset = contentStart + Math.ceil(size / 512) * 512;
+  }
+  return { paths, files };
+}
+
+function detectArchiveLicense(files: Map<string, string>): { license: string; path: string | null } {
+  const entry = [...files.entries()].find(([path]) => /^(LICENSE|LICENSE\.md|LICENSE\.txt|COPYING)$/i.test(path));
+  if (!entry) return { license: "", path: null };
+  const text = entry[1];
+  const license = /MIT License/i.test(text) ? "mit"
+    : /Apache License[\s\S]{0,80}Version 2\.0/i.test(text) ? "apache-2.0"
+      : /Mozilla Public License[\s\S]{0,80}2\.0/i.test(text) ? "mpl-2.0"
+        : /ISC License/i.test(text) ? "isc"
+          : /BSD 3-Clause/i.test(text) ? "bsd-3-clause"
+            : /BSD 2-Clause/i.test(text) ? "bsd-2-clause"
+              : /CC0 1\.0/i.test(text) ? "cc0-1.0"
+                : /The Unlicense/i.test(text) ? "unlicense"
+                  : "";
+  return { license, path: entry[0] };
+}
 
 async function getRepoSnapshot(repo: { owner: string; repo: string; canonical: string }): Promise<RepoSnapshot> {
   let cached = repoSnapshotCache.get(repo.canonical);
   if (!cached) {
     cached = (async () => {
-      const info = await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}`);
-      const commit = String(info.default_branch
-        ? (await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}/commits/${encodeURIComponent(info.default_branch)}`)).sha
-        : "");
+      const redirect = await fetch(`https://github.com/${repo.owner}/${repo.repo}/archive/HEAD.tar.gz`, {
+        redirect: "manual",
+        headers: { "User-Agent": "skillfun-ranked-mint" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      const archiveUrl = redirect.headers.get("location");
+      const commit = archiveUrl?.match(/\/tar\.gz\/([0-9a-f]{40})(?:$|\?)/i)?.[1] ?? "";
       if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error("Could not resolve immutable commit");
-      const tree = await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}/git/trees/${commit}?recursive=1`);
-      const paths = Array.isArray(tree.tree)
-        ? tree.tree.filter((entry: any) => entry?.type === "blob").map((entry: any) => String(entry.path))
-        : [];
-      return { info, commit, paths };
+      const response = await fetch(archiveUrl!, {
+        headers: { "User-Agent": "skillfun-ranked-mint" },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) throw new Error(`GitHub archive returned ${response.status}`);
+      const contentLength = Number(response.headers.get("content-length") ?? "0");
+      if (contentLength > 32 * 1024 * 1024) throw new Error("GitHub repository archive exceeds 32MiB");
+      const compressed = Buffer.from(await response.arrayBuffer());
+      if (compressed.length > 32 * 1024 * 1024) throw new Error("GitHub repository archive exceeds 32MiB");
+      const parsed = parseRepositoryArchive(compressed);
+      const detected = detectArchiveLicense(parsed.files);
+      return {
+        commit,
+        paths: parsed.paths,
+        files: parsed.files,
+        license: detected.license,
+        licensePath: detected.path,
+      };
     })();
     repoSnapshotCache.set(repo.canonical, cached);
   }
@@ -130,16 +195,10 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
   try {
     await db.update(rankedMintCandidatesTable).set({ status: "checking", aiStatus: "pending", reason: null, updatedAt: new Date() })
       .where(eq(rankedMintCandidatesTable.id, candidate.id));
-    const { info, commit, paths } = await getRepoSnapshot(repo);
-    const license = String(info.license?.spdx_id ?? "").toLowerCase();
+    const { commit, paths, files, license, licensePath } = await getRepoSnapshot(repo);
     if (!PERMISSIVE.has(license)) return skip(candidate, `License rejected: ${license || "missing/unknown"}`);
     const path = selectSkillManifestPath(paths, candidate.skillPath);
-    let file: any;
-    if (path) {
-      const response = await fetch(`https://api.github.com/repos/${repo.owner}/${repo.repo}/contents/${path}?ref=${commit}`, { headers: { Accept: "application/vnd.github.raw", "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
-      if (response.ok) file = await response.text();
-      else if (response.status !== 404) throw new Error(`GitHub content returned ${response.status}`);
-    }
+    const file = path ? files.get(path) : null;
     if (!path || !file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit");
     const redFlag = scanSkillContent(file);
     if (redFlag) return skip(candidate, `Security review rejected content (${redFlag})`);
@@ -150,10 +209,18 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
     const canonicalSource = `${repo.canonical}/tree/${commit}/${path.replace(/\/?SKILL\.md$/i, "")}`.replace(/\/$/, "");
     const existingSkill = await db.select({ id: skillsTable.skillId }).from(skillsTable).where(eq(skillsTable.repoUrl, canonicalSource)).limit(1);
     if (duplicate.length || existingSkill.length) return skip(candidate, "Canonical source already imported");
-    const ai = await analyzeSkillContent(file, path, canonicalSource, getMarketplaceTagVocabulary());
+    let vocabulary: string[];
+    try {
+      vocabulary = getMarketplaceTagVocabulary();
+    } catch (error) {
+      if (!(error instanceof TagVocabularyUnavailableError)) throw error;
+      vocabulary = await refreshMarketplaceTagVocabulary("ranked mint worker warm-up");
+    }
+    const ai = await analyzeSkillContent(file, path, canonicalSource, vocabulary);
     await db.update(rankedMintCandidatesTable).set({
       repoUrl: canonicalSource, skillPath: path, sourceIdentity: identity, sourceCommit: commit, sourceFile: path,
-      contentSha256: sha, license, licenseUrl: typeof info.license?.url === "string" ? info.license.url : null,
+      contentSha256: sha, license,
+      licenseUrl: licensePath ? `https://github.com/${repo.owner}/${repo.repo}/blob/${commit}/${licensePath}` : null,
       aiMeta: ai as unknown as Record<string, unknown>, aiStatus: "complete", status: "staged", reason: null, updatedAt: new Date(),
     }).where(eq(rankedMintCandidatesTable.id, candidate.id));
   } catch (error) { await skip(candidate, `Fail closed: ${error instanceof Error ? error.message : "source validation failed"}`, "failed"); }
@@ -164,7 +231,7 @@ async function skip(candidate: typeof rankedMintCandidatesTable.$inferSelect, re
 }
 export async function dryRunRankedMint(runId: string) {
   const run = await getRun(runId);
-  if (!["pending", "paused", "ready", "failed"].includes(run.status)) throw new Error(`Cannot dry-run ${run.status} run`);
+  if (!["pending", "paused", "ready", "failed", "completed"].includes(run.status)) throw new Error(`Cannot dry-run ${run.status} run`);
   await db.update(rankedMintRunsTable).set({ status: "dry_running", error: null, updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
   const candidates = await db.select().from(rankedMintCandidatesTable).where(and(eq(rankedMintCandidatesTable.runId, runId), inArray(rankedMintCandidatesTable.status, ["discovered", "failed"]))).orderBy(asc(rankedMintCandidatesTable.rank));
   try {
@@ -249,7 +316,7 @@ async function reconcileSubmittedMints(runId: string) {
   }
 }
 
-export async function executeRankedMint(runId: string, mode: "sample" | "continue", requested = 1) {
+export async function executeRankedMint(runId: string, mode: "sample" | "continue" | "auto", requested = 1) {
   const run = await getRun(runId);
   if (!isBatchMintSignerConfigured()) {
     throw new Error(
@@ -271,10 +338,10 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
     const eligible = await db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable).where(and(eq(rankedMintCandidatesTable.runId, runId), eq(rankedMintCandidatesTable.status, "staged"))).limit(1);
     if (eligible.length) throw new Error("A successful sample is required before continue");
   }
-  const take = Math.max(1, Math.min(requested, 100));
+  const take = Math.max(1, Math.min(requested, mode === "auto" ? run.limit : 100));
   const workerId = crypto.randomUUID();
   const leaseUntil = new Date(Date.now() + LEASE_MS);
-  const expectedStatus = mode === "sample" ? "ready" : "paused";
+  const expectedStatus = mode === "continue" ? "paused" : "ready";
   const acquired = await db.execute(sql`
     UPDATE ranked_mint_runs
     SET status = 'running', worker_id = ${workerId}, lease_until = ${leaseUntil},
@@ -365,7 +432,7 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
       const actualSpend = BigInt(mint.spendWei) + storageSpend;
       await db.transaction(async tx => {
         await tx.update(skillsTable).set({ mintStatus: "minted", tokenId: mint.tokenId, updatedAt: new Date() }).where(eq(skillsTable.skillId, skillId));
-        await tx.update(rankedMintCandidatesTable).set({ status: "minted", tokenId: mint.tokenId, txHash: mint.txHash, spendWei: actualSpend.toString(), updatedAt: new Date() }).where(eq(rankedMintCandidatesTable.id, candidate.id));
+        await tx.update(rankedMintCandidatesTable).set({ status: "minted", tokenId: mint.tokenId, txHash: mint.txHash, spendWei: actualSpend.toString(), reason: null, updatedAt: new Date() }).where(eq(rankedMintCandidatesTable.id, candidate.id));
         await tx.execute(sql`
           UPDATE ranked_mint_runs
           SET spent_wei = ((spent_wei::numeric + ${actualSpend.toString()}::numeric))::text,

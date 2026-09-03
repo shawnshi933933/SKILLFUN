@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { db } from "@workspace/db";
 import { pendingClaimsTable, skillsTable, bundlesTable } from "@workspace/db";
 import { eq, and, count } from "drizzle-orm";
@@ -31,18 +31,50 @@ import {
 const router = Router();
 const CHAIN_ID = 16661;
 const addresses = getAddresses(CHAIN_ID);
+const RANKED_MINT_SESSION_MS = 8 * 60 * 60 * 1000;
+
+function rankedMintSessionMiddleware(
+  req: Request & { walletAddress?: string },
+  res: Response,
+  next: NextFunction,
+): void {
+  const wallet = req.session.rankedMintAdminWallet;
+  const expiresAt = req.session.rankedMintAdminExpiresAt ?? 0;
+  if (!wallet || expiresAt <= Date.now()) {
+    req.session.rankedMintAdminWallet = undefined;
+    req.session.rankedMintAdminExpiresAt = undefined;
+    apiError(res, ErrorCode.UNAUTHORIZED, "Ranked Mint admin session expired");
+    return;
+  }
+  req.walletAddress = wallet;
+  next();
+}
 
 // Ranked imports are intentionally isolated here: requests only enqueue durable
 // work; each worker operation re-reads its persisted state before every item.
-router.get("/admin/ranked-mint/overview", authMiddleware("admin:ranked-mint-read"), async (req, res) => {
+router.get("/admin/ranked-mint/session", async (req, res) => {
+  const wallet = req.session.rankedMintAdminWallet;
+  const expiresAt = req.session.rankedMintAdminExpiresAt ?? 0;
+  const authorized = Boolean(wallet && expiresAt > Date.now() && await isAdminWallet(wallet));
+  res.json({ authorized, walletAddress: authorized ? wallet : null, expiresAt: authorized ? new Date(expiresAt).toISOString() : null });
+});
+router.post("/admin/ranked-mint/session", authMiddleware("admin:ranked-mint-session"), async (req, res) => {
+  if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
+  const expiresAt = Date.now() + RANKED_MINT_SESSION_MS;
+  req.session.rankedMintAdminWallet = req.walletAddress!;
+  req.session.rankedMintAdminExpiresAt = expiresAt;
+  await new Promise<void>((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
+  res.json({ authorized: true, walletAddress: req.walletAddress, expiresAt: new Date(expiresAt).toISOString() });
+});
+router.get("/admin/ranked-mint/overview", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
   res.json(await getRankedMintOverview());
 });
-router.get("/admin/ranked-mint/runs/:id", authMiddleware("admin:ranked-mint-read"), async (req, res) => {
+router.get("/admin/ranked-mint/runs/:id", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
   try { res.json({ run: await getRankedMintDetail(req.params.id as string) }); } catch (e) { apiError(res, ErrorCode.NOT_FOUND, (e as Error).message); }
 });
-router.post("/admin/ranked-mint/runs", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
+router.post("/admin/ranked-mint/runs", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   try {
     const body = req.body as { limit: number; budgetW0G?: string };
@@ -51,7 +83,7 @@ router.post("/admin/ranked-mint/runs", authMiddleware("admin:ranked-mint-write")
   }
   catch (e) { apiError(res, ErrorCode.INVALID_INPUT, (e as Error).message); }
 });
-router.post("/admin/ranked-mint/runs/:id/dry-run", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
+router.post("/admin/ranked-mint/runs/:id/dry-run", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
   void dryRunRankedMint(runId).catch(async err => {
@@ -60,7 +92,7 @@ router.post("/admin/ranked-mint/runs/:id/dry-run", authMiddleware("admin:ranked-
   });
   res.status(202).json({ run: await getRankedMintDetail(runId) });
 });
-router.post("/admin/ranked-mint/runs/:id/start-sample", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
+router.post("/admin/ranked-mint/runs/:id/start-sample", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
   const sampleSize = Math.max(1, Math.min(Number((req.body as any)?.sampleSize ?? 1), 10));
@@ -70,7 +102,17 @@ router.post("/admin/ranked-mint/runs/:id/start-sample", authMiddleware("admin:ra
   });
   res.status(202).json({ run: await getRankedMintDetail(runId) });
 });
-router.post("/admin/ranked-mint/runs/:id/continue", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
+router.post("/admin/ranked-mint/runs/:id/start", rankedMintSessionMiddleware, async (req, res) => {
+  if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
+  const runId = req.params.id as string;
+  const run = await getRankedMintDetail(runId);
+  void executeRankedMint(runId, "auto", run.limit).catch(async err => {
+    logger.error({ err, runId }, "ranked automatic run failed");
+    await failRankedMintRun(runId, err).catch(recordErr => logger.error({ err: recordErr, runId }, "failed to persist ranked automatic run error"));
+  });
+  res.status(202).json({ run: await getRankedMintDetail(runId) });
+});
+router.post("/admin/ranked-mint/runs/:id/continue", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
   const batchSize = Number((req.body as any)?.batchSize ?? 100);
@@ -80,22 +122,22 @@ router.post("/admin/ranked-mint/runs/:id/continue", authMiddleware("admin:ranked
   });
   res.status(202).json({ run: await getRankedMintDetail(runId) });
 });
-router.post("/admin/ranked-mint/runs/:id/pause", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
+router.post("/admin/ranked-mint/runs/:id/pause", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
   await pauseRankedMint(runId); res.json({ run: await getRankedMintDetail(runId) });
 });
-router.post("/admin/ranked-mint/runs/:id/candidates/:candidateId/retry", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
+router.post("/admin/ranked-mint/runs/:id/candidates/:candidateId/retry", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   try { res.status(202).json({ run: await retryRankedMintCandidate(req.params.id as string, req.params.candidateId as string) }); } catch (e) { apiError(res, ErrorCode.CONFLICT, (e as Error).message); }
 });
-router.post("/admin/ranked-mint/runs/:id/retry", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
+router.post("/admin/ranked-mint/runs/:id/retry", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
   void retryRankedMintRun(runId).catch(err => logger.error({ err, runId }, "ranked retry failed"));
   res.status(202).json({ run: await getRankedMintDetail(runId) });
 });
-router.get("/admin/ranked-mint/runs/:id/report", authMiddleware("admin:ranked-mint-read"), async (req, res) => {
+router.get("/admin/ranked-mint/runs/:id/report", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Admin access required");
   try {
     const report = await rankedMintReport(req.params.id as string);

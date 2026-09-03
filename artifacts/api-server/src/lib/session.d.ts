@@ -13,5 +13,9 @@ declare module "express-session" {
     githubToken?: string;
     /** Whether the stored token includes private-repo ('repo') scope */
     githubTokenHasRepoScope?: boolean;
+    /** Wallet authorized once for the Ranked Mint control session. */
+    rankedMintAdminWallet?: string;
+    /** Absolute expiry for the Ranked Mint control session. */
+    rankedMintAdminExpiresAt?: number;
   }
 }
