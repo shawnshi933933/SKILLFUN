@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import {
-  Activity, Beaker, CheckCircle2, Download, Loader2, Pause, Play, RefreshCw, Server, Terminal
+  Activity, Beaker, CheckCircle2, Download, Eye, EyeOff, Loader2, Pause, Play, RefreshCw, Server, Terminal
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,16 @@ import { useToast } from "@/hooks/use-toast";
 import { rankedMintApi, type RankedMintOverview, type RankedMintRunDetail } from "@/lib/api";
 
 const short = (value: string | null) => value ? `${value.slice(0, 6)}…${value.slice(-4)}` : "Not available";
+const HIDDEN_RUNS_STORAGE_KEY = "skillfun:ranked-mint:hidden-runs";
+
+function loadHiddenRunIds(): string[] {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(HIDDEN_RUNS_STORAGE_KEY) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 function formatW0G(wei: string | null) {
   if (!wei) return "0.00";
@@ -94,7 +104,14 @@ export default function AdminRankedMint() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [hiddenRunIds, setHiddenRunIds] = useState<string[]>(loadHiddenRunIds);
+  const [showHiddenRuns, setShowHiddenRuns] = useState(false);
   const authorizationWalletRef = useRef<string | null>(null);
+
+  const updateHiddenRunIds = useCallback((next: string[]) => {
+    setHiddenRunIds(next);
+    window.localStorage.setItem(HIDDEN_RUNS_STORAGE_KEY, JSON.stringify(next));
+  }, []);
 
   useEffect(() => {
     if (!isConnected || !address) {
@@ -234,6 +251,18 @@ export default function AdminRankedMint() {
     }
   };
 
+  const handleRunVisibility = (runId: string, hidden: boolean) => {
+    const next = hidden
+      ? Array.from(new Set([...hiddenRunIds, runId]))
+      : hiddenRunIds.filter(id => id !== runId);
+    updateHiddenRunIds(next);
+    if (hidden && selectedRunId === runId) {
+      const nextVisible = overview?.runs.find(run => run.id !== runId && !next.includes(run.id));
+      setSelectedRunId(nextVisible?.id ?? null);
+      if (!nextVisible) setRunDetail(null);
+    }
+  };
+
   if ((sessionLoading || loading) && !overview) {
     return <div className="py-20 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-muted-foreground" /></div>;
   }
@@ -282,37 +311,72 @@ export default function AdminRankedMint() {
         <div className="w-full lg:w-72 xl:w-80 border rounded-xl bg-card overflow-hidden flex flex-col shadow-sm">
           <div className="px-4 py-3 border-b bg-muted/20 flex justify-between items-center backdrop-blur-sm">
             <span className="font-semibold text-sm tracking-tight">Run History</span>
-            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full" onClick={loadOverview} disabled={loading}>
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            </Button>
+            <div className="flex items-center gap-1">
+              {hiddenRunIds.length > 0 && (
+                <Button
+                  variant={showHiddenRuns ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-[10px]"
+                  onClick={() => setShowHiddenRuns(current => !current)}
+                  title={showHiddenRuns ? "Hide archived runs" : "Show hidden runs"}
+                >
+                  {showHiddenRuns ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  {hiddenRunIds.length}
+                </Button>
+              )}
+              <Button variant="ghost" size="icon" className="h-7 w-7 rounded-full" onClick={loadOverview} disabled={loading}>
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              </Button>
+            </div>
           </div>
           <div className="overflow-y-auto flex-1 p-3 space-y-2 bg-muted/5">
-            {overview.runs.length === 0 && (
+            {overview.runs.filter(run => showHiddenRuns || !hiddenRunIds.includes(run.id)).length === 0 && (
               <p className="text-center text-xs text-muted-foreground py-8">No import runs yet.</p>
             )}
-            {overview.runs.map(run => {
+            {overview.runs.filter(run => showHiddenRuns || !hiddenRunIds.includes(run.id)).map(run => {
               const total = run.minted + run.failed + run.skipped;
               const progress = run.target > 0 ? (total / run.target) * 100 : 100;
+              const isHidden = hiddenRunIds.includes(run.id);
               return (
-                <button 
+                <div
                   key={run.id} 
                   onClick={() => setSelectedRunId(run.id)} 
+                  onKeyDown={event => {
+                    if (event.key === "Enter" || event.key === " ") setSelectedRunId(run.id);
+                  }}
+                  role="button"
+                  tabIndex={0}
                   className={`w-full text-left p-3 rounded-lg border transition-all ${
                     selectedRunId === run.id 
                       ? "bg-background border-primary shadow-sm ring-1 ring-primary/20" 
                       : "bg-card hover:bg-muted/60 border-border/60 hover:border-border"
-                  }`}
+                  } ${isHidden ? "opacity-60" : ""}`}
                 >
                   <div className="flex justify-between items-start mb-1.5">
                     <span className="font-mono text-xs font-semibold">{short(run.id)}</span>
-                    <StatusBadge status={run.status} className="px-1.5 py-0 border-none bg-transparent" />
+                    <div className="flex items-center gap-1">
+                      <StatusBadge status={run.status} className="px-1.5 py-0 border-none bg-transparent" />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 rounded-full text-muted-foreground hover:text-foreground"
+                        title={isHidden ? "Restore run to history" : "Hide run from history"}
+                        onClick={event => {
+                          event.stopPropagation();
+                          handleRunVisibility(run.id, !isHidden);
+                        }}
+                      >
+                        {isHidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                      </Button>
+                    </div>
                   </div>
                   <div className="text-[11px] text-muted-foreground flex justify-between font-medium">
                     <span>{run.target} new / {run.limit} requested</span>
                     <span>{Math.round(progress)}%</span>
                   </div>
                   <Progress value={progress} className="h-1.5 mt-2 bg-muted-foreground/10" />
-                </button>
+                </div>
               );
             })}
           </div>
