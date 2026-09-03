@@ -37,3 +37,19 @@ ORACLE_OWNER_ADDRESS = "0xc56f7063fd6d199ccc443dbbf4283be602d46343"
 
 [nix]
 channel = "stable-25_05"
+
+[[ports]]
+localPort = 8080
+externalPort = 8080
+
+[[ports]]
+localPort = 8081
+externalPort = 80
+
+[[ports]]
+localPort = 20247
+externalPort = 3000
+
+[[ports]]
+localPort = 22013
+externalPort = 3001
