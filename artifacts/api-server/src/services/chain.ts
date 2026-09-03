@@ -3,6 +3,7 @@ import { ZEROG_MAINNET, SkillNFTV3_ABI as SkillNFT_ABI, SkillFunOracle_ABI, getA
 import { logger } from "../lib/logger.js";
 import { cached, cacheKey, TTL } from "./cache.js";
 import { getAdminWalletClient, getBatchMintWalletClient, getPublicClient } from "./wallet.js";
+import { isPendingTransactionReceiptError } from "./receipt-errors.js";
 
 const CHAIN_ID = 16661;
 
@@ -267,7 +268,7 @@ export async function mintSkillOnChain(
         receipt = await publicCl.getTransactionReceipt({ hash: txHash });
         break;
       } catch (error) {
-        if (!(error instanceof Error) || error.name !== "TransactionReceiptNotFoundError") throw error;
+        if (!isPendingTransactionReceiptError(error)) throw error;
         await new Promise(resolve => setTimeout(resolve, 3_000));
       }
     }

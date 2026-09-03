@@ -34,6 +34,14 @@ const ITEM_RESERVATION = parseEther("0.05");
 const LEASE_MS = 2 * 60_000;
 import { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
 export { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
+
+export class RankedMintActionConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RankedMintActionConflictError";
+  }
+}
+
 function canonicalRepo(repo: string): { owner: string; repo: string; canonical: string } | null {
   const m = repo.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/|$)/);
   return m ? { owner: m[1], repo: m[2], canonical: `${m[1].toLowerCase()}/${m[2].toLowerCase()}` } : null;
@@ -359,7 +367,7 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
   }
   if (mode === "continue" && !run.sampleCompletedAt) {
     const eligible = await db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable).where(and(eq(rankedMintCandidatesTable.runId, runId), eq(rankedMintCandidatesTable.status, "staged"))).limit(1);
-    if (eligible.length) throw new Error("A successful sample is required before continue");
+    if (eligible.length) throw new RankedMintActionConflictError("A successful sample is required before continue");
   }
   const take = Math.max(1, Math.min(requested, mode === "auto" ? run.limit : 100));
   const workerId = crypto.randomUUID();
@@ -377,7 +385,7 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
     RETURNING id
   `);
   if (!(acquired as unknown as { rows?: unknown[] }).rows?.length) {
-    throw new Error(`Run is not ${expectedStatus}, or another worker already owns it`);
+    throw new RankedMintActionConflictError(`Run is not ${expectedStatus}, or another worker already owns it`);
   }
   await reconcileSubmittedMints(runId);
   let claimedCount = 0;
