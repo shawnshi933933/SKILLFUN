@@ -758,6 +758,7 @@ export interface RankedMintCandidate {
   skillPath: string;
   installCount: number;
   license: string;
+  licenseUrl?: string;
   status: string;
   reason?: string;
   aiStatus: string;

@@ -32,9 +32,8 @@ const DEFAULT_BUDGET = parseEther("100");
 const ESTIMATED_ITEM_COST = parseEther("0.02");
 const ITEM_RESERVATION = parseEther("0.05");
 const LEASE_MS = 2 * 60_000;
-const PERMISSIVE = new Set(["mit", "apache-2.0", "bsd-2-clause", "bsd-3-clause", "isc", "0bsd", "unlicense", "cc0-1.0", "mpl-2.0"]);
-import { parseSkillsShApi, parseSkillsShHtml, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
-export { parseSkillsShApi, parseSkillsShHtml, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
+import { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
+export { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
 function canonicalRepo(repo: string): { owner: string; repo: string; canonical: string } | null {
   const m = repo.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/|$)/);
   return m ? { owner: m[1], repo: m[2], canonical: `${m[1].toLowerCase()}/${m[2].toLowerCase()}` } : null;
@@ -132,8 +131,6 @@ type RepoSnapshot = {
   commit: string;
   paths: string[];
   files: Map<string, string>;
-  license: string;
-  licensePath: string | null;
 };
 const repoSnapshotCache = new Map<string, Promise<RepoSnapshot>>();
 
@@ -160,7 +157,7 @@ function parseRepositoryArchive(compressed: Buffer): { paths: string[]; files: M
       paths.push(path);
       if (
         /(^|\/)SKILL\.md$/i.test(path) ||
-        /(^|\/)(LICENSE|LICENSE\.md|LICENSE\.txt|COPYING)$/i.test(path)
+        /(^|\/)(LICENSE|LICENSE\.md|LICENSE\.txt|COPYING|COPYING\.md)$/i.test(path)
       ) {
         files.set(path, archive.subarray(contentStart, contentEnd).toString("utf8"));
       }
@@ -168,22 +165,6 @@ function parseRepositoryArchive(compressed: Buffer): { paths: string[]; files: M
     offset = contentStart + Math.ceil(size / 512) * 512;
   }
   return { paths, files };
-}
-
-function detectArchiveLicense(files: Map<string, string>): { license: string; path: string | null } {
-  const entry = [...files.entries()].find(([path]) => /^(LICENSE|LICENSE\.md|LICENSE\.txt|COPYING)$/i.test(path));
-  if (!entry) return { license: "", path: null };
-  const text = entry[1];
-  const license = /MIT License/i.test(text) ? "mit"
-    : /Apache License[\s\S]{0,80}Version 2\.0/i.test(text) ? "apache-2.0"
-      : /Mozilla Public License[\s\S]{0,80}2\.0/i.test(text) ? "mpl-2.0"
-        : /ISC License/i.test(text) ? "isc"
-          : /BSD 3-Clause/i.test(text) ? "bsd-3-clause"
-            : /BSD 2-Clause/i.test(text) ? "bsd-2-clause"
-              : /CC0 1\.0/i.test(text) ? "cc0-1.0"
-                : /The Unlicense/i.test(text) ? "unlicense"
-                  : "";
-  return { license, path: entry[0] };
 }
 
 async function getRepoSnapshot(repo: { owner: string; repo: string; canonical: string }): Promise<RepoSnapshot> {
@@ -208,13 +189,10 @@ async function getRepoSnapshot(repo: { owner: string; repo: string; canonical: s
       const compressed = Buffer.from(await response.arrayBuffer());
       if (compressed.length > 32 * 1024 * 1024) throw new Error("GitHub repository archive exceeds 32MiB");
       const parsed = parseRepositoryArchive(compressed);
-      const detected = detectArchiveLicense(parsed.files);
       return {
         commit,
         paths: parsed.paths,
         files: parsed.files,
-        license: detected.license,
-        licensePath: detected.path,
       };
     })();
     repoSnapshotCache.set(repo.canonical, cached);
@@ -228,11 +206,12 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
   try {
     await db.update(rankedMintCandidatesTable).set({ status: "checking", aiStatus: "pending", reason: null, updatedAt: new Date() })
       .where(eq(rankedMintCandidatesTable.id, candidate.id));
-    const { commit, paths, files, license, licensePath } = await getRepoSnapshot(repo);
-    if (!PERMISSIVE.has(license)) return skip(candidate, `License rejected: ${license || "missing/unknown"}`);
+    const { commit, paths, files } = await getRepoSnapshot(repo);
     const path = selectSkillManifestPath(paths, candidate.skillPath);
     const file = path ? files.get(path) : null;
     if (!path || !file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit");
+    const licenseResult = resolveLicenseForManifest(files, path);
+    if (licenseResult.reason) return skip(candidate, licenseResult.reason);
     const redFlag = scanSkillContent(file);
     if (redFlag) return skip(candidate, `Security review rejected content (${redFlag})`);
     const sha = crypto.createHash("sha256").update(file).digest("hex");
@@ -257,8 +236,8 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
     const ai = await analyzeSkillContent(file, path, canonicalSource, vocabulary);
     await db.update(rankedMintCandidatesTable).set({
       repoUrl: canonicalSource, skillPath: path, sourceIdentity: identity, sourceCommit: commit, sourceFile: path,
-      contentSha256: sha, license,
-      licenseUrl: licensePath ? `https://github.com/${repo.owner}/${repo.repo}/blob/${commit}/${licensePath}` : null,
+      contentSha256: sha, license: licenseResult.license,
+      licenseUrl: licenseResult.path ? `https://github.com/${repo.owner}/${repo.repo}/blob/${commit}/${licenseResult.path}` : null,
       aiMeta: ai as unknown as Record<string, unknown>, aiStatus: "complete", status: "staged", reason: null, updatedAt: new Date(),
     }).where(eq(rankedMintCandidatesTable.id, candidate.id));
   } catch (error) { await skip(candidate, `Fail closed: ${error instanceof Error ? error.message : "source validation failed"}`, "failed"); }
@@ -535,8 +514,16 @@ export async function pauseRankedMint(runId: string, reason = "Paused by adminis
   await addEvent(runId, "paused", reason);
 }
 export async function retryRankedMintCandidate(runId: string, candidateId: string) {
-  await db.update(rankedMintCandidatesTable).set({ status: "discovered", reason: null, updatedAt: new Date() }).where(and(eq(rankedMintCandidatesTable.id, candidateId), eq(rankedMintCandidatesTable.runId, runId), inArray(rankedMintCandidatesTable.status, ["failed", "skipped"])));
-  return dryRunRankedMint(runId);
+  const [candidate] = await db.select().from(rankedMintCandidatesTable)
+    .where(and(eq(rankedMintCandidatesTable.id, candidateId), eq(rankedMintCandidatesTable.runId, runId))).limit(1);
+  if (!candidate) throw new Error("Ranked mint candidate not found");
+  if (!["failed", "skipped"].includes(candidate.status)) throw new Error(`Cannot recheck ${candidate.status} candidate`);
+  await db.update(rankedMintCandidatesTable).set({
+    status: "discovered", reason: null, license: null, licenseUrl: null,
+    updatedAt: new Date(),
+  }).where(eq(rankedMintCandidatesTable.id, candidateId));
+  await stageCandidate({ ...candidate, status: "discovered", reason: null, license: null, licenseUrl: null });
+  return getRankedMintDetail(runId);
 }
 export async function rankedMintReport(runId: string) {
   const [run, candidates, events] = await Promise.all([getRun(runId), db.select().from(rankedMintCandidatesTable).where(eq(rankedMintCandidatesTable.runId, runId)).orderBy(asc(rankedMintCandidatesTable.rank)), db.select().from(rankedMintEventsTable).where(eq(rankedMintEventsTable.runId, runId)).orderBy(asc(rankedMintEventsTable.createdAt))]);
@@ -563,6 +550,7 @@ export async function getRankedMintDetail(runId: string) {
     candidates: report.candidates.map(c => ({
       id: c.id, rank: c.rank, skillName: c.skillName, repoUrl: c.repoUrl,
       skillPath: c.skillPath, installCount: c.installCount, license: c.license ?? "unknown",
+      licenseUrl: c.licenseUrl ?? undefined,
       status: c.status, reason: c.reason ?? undefined, aiStatus: c.aiStatus,
       tokenId: c.tokenId ?? undefined, txHash: c.txHash ?? undefined,
     })),

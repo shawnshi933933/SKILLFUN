@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseSkillsShApi, parseSkillsShHtml, scanSkillContent, selectSkillManifestPath } from "../src/services/ranked-mint-parser.ts";
+import {
+  parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest,
+  scanSkillContent, selectSkillManifestPath,
+} from "../src/services/ranked-mint-parser.ts";
 
 test("parses and orders public skills.sh leaderboard rows", () => {
   const html = `
@@ -47,4 +50,114 @@ test("finds a Skill nested below a repository category", () => {
     "skills/engineering/tdd/SKILL.md",
     "skills/productivity/grill-me/SKILL.md",
   ], "grill-me"), "skills/productivity/grill-me/SKILL.md");
+});
+
+test("prefers an Apache 2.0 license beside a nested Skill manifest", () => {
+  const files = new Map([
+    ["LICENSE", "MIT License"],
+    ["skills/frontend-design/SKILL.md", "# Frontend design"],
+    ["skills/frontend-design/LICENSE.txt", "Apache License\nVersion 2.0, January 2004"],
+  ]);
+  assert.deepEqual(resolveLicenseForManifest(files, "skills/frontend-design/SKILL.md"), {
+    license: "apache-2.0",
+    path: "skills/frontend-design/LICENSE.txt",
+    reason: null,
+  });
+});
+
+test("validates the anthropics-style frontend-design repository layout", () => {
+  const paths = [
+    "skills/frontend-design/SKILL.md",
+    "skills/frontend-design/LICENSE.txt",
+    "skills/other/SKILL.md",
+  ];
+  const manifest = selectSkillManifestPath(paths, "frontend-design");
+  assert.equal(manifest, "skills/frontend-design/SKILL.md");
+  assert.deepEqual(resolveLicenseForManifest(new Map([
+    [manifest!, "# Frontend design"],
+    ["skills/frontend-design/LICENSE.txt", "Apache License\nVersion 2.0, January 2004"],
+  ]), manifest!), {
+    license: "apache-2.0",
+    path: "skills/frontend-design/LICENSE.txt",
+    reason: null,
+  });
+});
+
+test("walks parent directories before falling back to repository root", () => {
+  const files = new Map([
+    ["LICENSE.md", "MIT License"],
+    ["skills/COPYING", "SPDX-License-Identifier: MPL-2.0"],
+    ["skills/design/ui/SKILL.md", "# UI"],
+  ]);
+  assert.deepEqual(resolveLicenseForManifest(files, "skills/design/ui/SKILL.md"), {
+    license: "mpl-2.0",
+    path: "skills/COPYING",
+    reason: null,
+  });
+});
+
+test("supports known license filenames and repository root fallback", () => {
+  const files = new Map([
+    ["COPYING.md", "SPDX-License-Identifier: Apache-2.0"],
+    ["nested/SKILL.md", "# Nested"],
+  ]);
+  assert.deepEqual(resolveLicenseForManifest(files, "nested/SKILL.md"), {
+    license: "apache-2.0",
+    path: "COPYING.md",
+    reason: null,
+  });
+});
+
+test("fails closed for missing and unknown licenses", () => {
+  const missing = resolveLicenseForManifest(new Map([["skills/a/SKILL.md", "# A"]]), "skills/a/SKILL.md");
+  assert.equal(missing.license, "");
+  assert.match(missing.reason ?? "", /no license file found/);
+
+  const unknown = resolveLicenseForManifest(new Map([
+    ["skills/a/SKILL.md", "# A"],
+    ["skills/a/LICENSE", "A custom proprietary license"],
+    ["LICENSE", "MIT License"],
+  ]), "skills/a/SKILL.md");
+  assert.equal(unknown.license, "");
+  assert.equal(unknown.path, "skills/a/LICENSE");
+  assert.match(unknown.reason ?? "", /unknown or non-permissive/);
+});
+
+test("fails closed for a recognized but non-permissive SPDX license", () => {
+  const result = resolveLicenseForManifest(new Map([
+    ["skills/a/SKILL.md", "# A"],
+    ["skills/a/LICENSE", "SPDX-License-Identifier: GPL-3.0-only"],
+  ]), "skills/a/SKILL.md");
+  assert.equal(result.license, "");
+  assert.equal(result.path, "skills/a/LICENSE");
+  assert.match(result.reason ?? "", /unknown or non-permissive/);
+});
+
+test("fails closed for SPDX AND expressions with non-permissive obligations", () => {
+  const result = resolveLicenseForManifest(new Map([
+    ["skills/a/SKILL.md", "# A"],
+    ["skills/a/LICENSE", "SPDX-License-Identifier: MIT AND GPL-3.0-only"],
+  ]), "skills/a/SKILL.md");
+  assert.equal(result.license, "");
+  assert.match(result.reason ?? "", /unknown or non-permissive/);
+});
+
+test("fails closed for SPDX OR expressions instead of choosing one branch", () => {
+  const result = resolveLicenseForManifest(new Map([
+    ["skills/a/SKILL.md", "# A"],
+    ["skills/a/LICENSE", "SPDX-License-Identifier: MIT OR GPL-3.0-only"],
+  ]), "skills/a/SKILL.md");
+  assert.equal(result.license, "");
+  assert.match(result.reason ?? "", /unknown or non-permissive/);
+});
+
+test("fails closed when license files at the winning level conflict", () => {
+  const result = resolveLicenseForManifest(new Map([
+    ["skills/a/SKILL.md", "# A"],
+    ["skills/a/LICENSE", "MIT License"],
+    ["skills/a/COPYING", "Apache License\nVersion 2.0, January 2004"],
+  ]), "skills/a/SKILL.md");
+  assert.equal(result.license, "");
+  assert.equal(result.path, null);
+  assert.match(result.reason ?? "", /conflicting license files/);
 });

@@ -1,4 +1,9 @@
 const MAX_FILE_BYTES = 256 * 1024;
+const LICENSE_FILE_NAMES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md"];
+export const PERMISSIVE_LICENSES = new Set([
+  "mit", "apache-2.0", "bsd-2-clause", "bsd-3-clause", "isc",
+  "0bsd", "unlicense", "cc0-1.0", "mpl-2.0",
+]);
 const RED_FLAGS = [
   /ignore (all |previous )?instructions/i,
   /system prompt/i,
@@ -17,6 +22,12 @@ export type SkillsShRow = {
   skillsShUrl: string;
   installCount: number;
   sourceId?: string;
+};
+
+export type LicenseResolution = {
+  license: string;
+  path: string | null;
+  reason: string | null;
 };
 
 function canonicalRepo(repo: string): boolean {
@@ -110,6 +121,95 @@ export function selectSkillManifestPath(paths: string[], skillPath: string): str
   const directMatch = direct.find(candidate => manifests.some(path => path.toLowerCase() === candidate.toLowerCase()));
   if (directMatch) return manifests.find(path => path.toLowerCase() === directMatch.toLowerCase()) ?? directMatch;
   return slugMatches.length === 1 ? slugMatches[0] : null;
+}
+
+function normalizeSpdx(value: string): string {
+  const normalized = value.trim().toLowerCase().replace(/_/g, "-");
+  const aliases: Record<string, string> = {
+    apache2: "apache-2.0",
+    apache20: "apache-2.0",
+    "apache-2": "apache-2.0",
+    bsd2: "bsd-2-clause",
+    bsd3: "bsd-3-clause",
+    mpl2: "mpl-2.0",
+    cc0: "cc0-1.0",
+  };
+  return aliases[normalized.replace(/[.\s-]/g, "")] ?? normalized;
+}
+
+export function detectLicenseText(text: string): string {
+  const spdxExpression = text.match(/SPDX-License-Identifier:\s*([^\r\n]+)/i)?.[1]?.trim();
+  if (spdxExpression) {
+    if (
+      /\b(?:AND|OR|WITH)\b/i.test(spdxExpression) ||
+      /[()]/.test(spdxExpression) ||
+      !/^[A-Za-z0-9.+-]+$/.test(spdxExpression)
+    ) return "";
+    const normalized = normalizeSpdx(spdxExpression);
+    return PERMISSIVE_LICENSES.has(normalized) ? normalized : "";
+  }
+  return /MIT License/i.test(text) ? "mit"
+    : /Apache License[\s\S]{0,120}Version 2\.0/i.test(text) ? "apache-2.0"
+      : /Mozilla Public License[\s\S]{0,120}(?:Version )?2\.0/i.test(text) ? "mpl-2.0"
+        : /ISC License/i.test(text) ? "isc"
+          : /BSD 3-Clause/i.test(text) ? "bsd-3-clause"
+            : /BSD 2-Clause/i.test(text) ? "bsd-2-clause"
+              : /CC0 1\.0|Creative Commons Zero v?1\.0/i.test(text) ? "cc0-1.0"
+                : /The Unlicense/i.test(text) ? "unlicense"
+                  : /BSD Zero Clause|0BSD/i.test(text) ? "0bsd"
+                    : "";
+}
+
+/**
+ * Bind a license to the selected SKILL.md. The nearest directory wins:
+ * manifest directory, each parent directory, then repository root. Multiple
+ * files at the same level must resolve to the same allowed SPDX identifier.
+ */
+export function resolveLicenseForManifest(files: Map<string, string>, manifestPath: string): LicenseResolution {
+  const normalizedManifest = manifestPath.replace(/^\/+|\/+$/g, "");
+  const parts = normalizedManifest.split("/");
+  parts.pop();
+  const directories: string[] = [];
+  for (let length = parts.length; length >= 0; length--) directories.push(parts.slice(0, length).join("/"));
+
+  for (const directory of directories) {
+    const entries = [...files.entries()]
+      .filter(([path]) => {
+        const normalized = path.replace(/^\/+|\/+$/g, "");
+        const slash = normalized.lastIndexOf("/");
+        const parent = slash >= 0 ? normalized.slice(0, slash) : "";
+        const name = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+        return parent.toLowerCase() === directory.toLowerCase()
+          && LICENSE_FILE_NAMES.some(candidate => candidate.toLowerCase() === name.toLowerCase());
+      })
+      .sort(([left], [right]) => left.localeCompare(right));
+    if (!entries.length) continue;
+
+    const detected = entries.map(([path, text]) => ({ path, license: detectLicenseText(text) }));
+    const licenses = new Set(detected.map(item => item.license));
+    if (licenses.size !== 1) {
+      return {
+        license: "",
+        path: null,
+        reason: `License rejected: conflicting license files in ${directory || "repository root"}`,
+      };
+    }
+    const [selected] = detected;
+    if (!selected.license || !PERMISSIVE_LICENSES.has(selected.license)) {
+      return {
+        license: "",
+        path: selected.path,
+        reason: `License rejected: unknown or non-permissive license at ${selected.path}`,
+      };
+    }
+    return { license: selected.license, path: selected.path, reason: null };
+  }
+
+  return {
+    license: "",
+    path: null,
+    reason: `License rejected: no license file found for ${normalizedManifest}`,
+  };
 }
 
 export function scanSkillContent(content: string): string | null {

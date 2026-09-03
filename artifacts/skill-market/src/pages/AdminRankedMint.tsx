@@ -436,6 +436,18 @@ export default function AdminRankedMint() {
                           <td className="px-5 py-3">
                             <div className="font-semibold text-foreground">{c.skillName}</div>
                             <div className="text-xs text-muted-foreground max-w-[240px] truncate" title={c.repoUrl}>{c.repoUrl}</div>
+                            {c.licenseUrl ? (
+                              <a
+                                href={c.licenseUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-1 block text-[10px] font-medium text-primary hover:underline"
+                              >
+                                {c.license} · license source
+                              </a>
+                            ) : (
+                              <div className="mt-1 text-[10px] text-muted-foreground">License: {c.license}</div>
+                            )}
                           </td>
                           <td className="px-5 py-3">
                             <StatusBadge status={c.status} className="mb-1 block w-fit shadow-sm" />
