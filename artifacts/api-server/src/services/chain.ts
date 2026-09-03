@@ -2,7 +2,7 @@ import { createPublicClient, http, formatEther, decodeEventLog } from "viem";
 import { ZEROG_MAINNET, SkillNFTV3_ABI as SkillNFT_ABI, SkillFunOracle_ABI, getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
 import { cached, cacheKey, TTL } from "./cache.js";
-import { getAdminWalletClient, getPublicClient } from "./wallet.js";
+import { getAdminWalletClient, getBatchMintWalletClient, getPublicClient } from "./wallet.js";
 
 const CHAIN_ID = 16661;
 
@@ -218,10 +218,15 @@ export async function mintSkillOnChain(
   skillUri: string,
   rootHash: `0x${string}`,
   to?: `0x${string}`,
-  basePriceWei: bigint = 0n
-): Promise<{ tokenId: number; txHash: string }> {
+  basePriceWei: bigint = 0n,
+  signerMode: "admin" | "community_batch" = "admin",
+  onSubmitted?: (txHash: string) => Promise<void>,
+  maxCostWei?: bigint,
+): Promise<{ tokenId: number; txHash: string; spendWei: string }> {
   return rpcCall("mintSkillOnChain", async () => {
-    const walletClient = getAdminWalletClient();
+    const walletClient = signerMode === "community_batch"
+      ? getBatchMintWalletClient()
+      : getAdminWalletClient();
     const publicCl     = getPublicClient();
 
     const rootHashBytes32: `0x${string}` = rootHash.startsWith("0x")
@@ -231,12 +236,28 @@ export async function mintSkillOnChain(
     // Default: platform custody (NFT held by SkillNFT contract until claim)
     const recipient: `0x${string}` = to ?? (addresses.SkillNFT as `0x${string}`);
 
-    const txHash = await walletClient.writeContract({
+    const contractRequest = {
       address: addresses.SkillNFT as `0x${string}`,
       abi: SkillNFT_ABI,
       functionName: "registerSkill",
       args: [repoUrl, skillUri, rootHashBytes32 as `0x${string}`, recipient, basePriceWei],
+    } as const;
+    const gas = await publicCl.estimateContractGas({ ...contractRequest, account: walletClient.account! });
+    const fees = await publicCl.estimateFeesPerGas();
+    let maxFeePerGas = fees.maxFeePerGas;
+    if (maxCostWei !== undefined) {
+      const cappedFee = maxCostWei / gas;
+      if (cappedFee <= 0n || gas * maxFeePerGas > maxCostWei) {
+        throw new Error(`Estimated Mint fee exceeds reserved cap (${maxCostWei} wei)`);
+      }
+      maxFeePerGas = cappedFee < maxFeePerGas ? cappedFee : maxFeePerGas;
+    }
+    const txHash = await walletClient.writeContract({
+      ...contractRequest,
+      gas,
+      maxFeePerGas,
     });
+    if (onSubmitted) await onSubmitted(txHash);
 
     logger.info({ txHash, repoUrl }, "registerSkill tx submitted, waiting for receipt…");
     const receipt = await publicCl.waitForTransactionReceipt({ hash: txHash, timeout: 60_000 });
@@ -285,7 +306,8 @@ export async function mintSkillOnChain(
     }
 
     logger.info({ txHash, tokenId }, "registerSkill confirmed");
-    return { tokenId, txHash };
+    const spendWei = (receipt.gasUsed * receipt.effectiveGasPrice).toString();
+    return { tokenId, txHash, spendWei };
   });
 }
 

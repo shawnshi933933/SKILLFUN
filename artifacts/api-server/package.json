@@ -8,7 +8,9 @@
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:ai": "node --test test/ai-parser.test.mjs test/ai-models.test.mjs test/ai-model-recovery.test.mjs test/ai-model-persistence.test.mjs"
+    "test:ai": "node --test test/ai-parser.test.mjs test/ai-models.test.mjs test/ai-model-recovery.test.mjs test/ai-model-persistence.test.mjs",
+    "test:ranked-mint": "node --experimental-strip-types --test test/ranked-mint-parser.test.ts",
+    "ranked-mint": "pnpm run build && node --enable-source-maps ./dist/scripts/ranked-mint.mjs"
   },
   "dependencies": {
     "@0gfoundation/0g-storage-ts-sdk": "^1.2.10",

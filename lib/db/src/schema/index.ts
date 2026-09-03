@@ -38,6 +38,27 @@ export const claimStatusEnum = pgEnum("claim_status", [
   "completed",  // user called claim() on-chain
 ]);
 
+export const rankedMintRunStatusEnum = pgEnum("ranked_mint_run_status", [
+  "pending",
+  "dry_running",
+  "ready",
+  "running",
+  "paused",
+  "completed",
+  "failed",
+]);
+
+export const rankedMintCandidateStatusEnum = pgEnum("ranked_mint_candidate_status", [
+  "discovered",
+  "checking",
+  "staged",
+  "uploading",
+  "minting",
+  "minted",
+  "skipped",
+  "failed",
+]);
+
 // ---------------------------------------------------------------------------
 // skills
 // ---------------------------------------------------------------------------
@@ -164,6 +185,97 @@ export const aiModelSelectionsTable = pgTable(
 );
 
 export type AiModelSelection = typeof aiModelSelectionsTable.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// ranked_mint_runs / ranked_mint_candidates / ranked_mint_events
+// Durable state for the skills.sh Community-custody import pipeline.
+// ---------------------------------------------------------------------------
+export const rankedMintRunsTable = pgTable(
+  "ranked_mint_runs",
+  {
+    id:               text("id").primaryKey(),
+    source:           text("source").notNull().default("https://skills.sh/"),
+    snapshotAt:       timestamp("snapshot_at", { withTimezone: true }),
+    status:           rankedMintRunStatusEnum("status").notNull().default("pending"),
+    limit:            integer("limit").notNull().default(1000),
+    target:           integer("target").notNull().default(1000),
+    batchSize:        integer("batch_size").notNull().default(100),
+    currentBatch:     integer("current_batch").notNull().default(0),
+    budgetLimitWei:   text("budget_limit_wei").notNull(),
+    spentWei:         text("spent_wei").notNull().default("0"),
+    reservedWei:      text("reserved_wei").notNull().default("0"),
+    workerId:         text("worker_id"),
+    leaseUntil:       timestamp("lease_until", { withTimezone: true }),
+    sampleCompletedAt: timestamp("sample_completed_at", { withTimezone: true }),
+    error:            text("error"),
+    createdBy:        text("created_by").notNull(),
+    createdAt:        timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt:        timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("ranked_mint_runs_status_idx").on(t.status),
+    index("ranked_mint_runs_created_idx").on(t.createdAt),
+  ],
+);
+
+export const rankedMintCandidatesTable = pgTable(
+  "ranked_mint_candidates",
+  {
+    id:             text("id").primaryKey(),
+    runId:          text("run_id").notNull().references(() => rankedMintRunsTable.id, { onDelete: "cascade" }),
+    rank:           integer("rank").notNull(),
+    skillName:      text("skill_name").notNull(),
+    repoUrl:        text("repo_url").notNull(),
+    skillPath:      text("skill_path").notNull(),
+    sourceIdentity: text("source_identity").notNull(),
+    skillsShUrl:    text("skills_sh_url").notNull(),
+    installCount:   integer("install_count").notNull().default(0),
+    sourceCommit:   text("source_commit"),
+    sourceFile:     text("source_file"),
+    contentSha256:  text("content_sha256"),
+    license:        text("license"),
+    licenseUrl:     text("license_url"),
+    status:         rankedMintCandidateStatusEnum("status").notNull().default("discovered"),
+    reason:         text("reason"),
+    aiStatus:       text("ai_status").notNull().default("pending"),
+    aiMeta:         jsonb("ai_meta").$type<Record<string, unknown>>().default({}),
+    skillId:        text("skill_id").references(() => skillsTable.skillId, { onDelete: "set null" }),
+    skillUri:       text("skill_uri"),
+    rootHash:       text("root_hash"),
+    aesKey:         text("aes_key"),
+    storageTxSeq:   integer("storage_tx_seq"),
+    tokenId:        integer("token_id"),
+    txHash:         text("tx_hash"),
+    spendWei:       text("spend_wei").notNull().default("0"),
+    retryCount:     integer("retry_count").notNull().default(0),
+    createdAt:      timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt:      timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ranked_mint_candidate_run_identity_unique").on(t.runId, t.sourceIdentity),
+    index("ranked_mint_candidate_run_rank_idx").on(t.runId, t.rank),
+    index("ranked_mint_candidate_run_status_idx").on(t.runId, t.status),
+  ],
+);
+
+export const rankedMintEventsTable = pgTable(
+  "ranked_mint_events",
+  {
+    id:          text("id").primaryKey(),
+    runId:       text("run_id").notNull().references(() => rankedMintRunsTable.id, { onDelete: "cascade" }),
+    candidateId: text("candidate_id").references(() => rankedMintCandidatesTable.id, { onDelete: "set null" }),
+    label:       text("label").notNull(),
+    detail:      text("detail"),
+    createdAt:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("ranked_mint_events_run_created_idx").on(t.runId, t.createdAt),
+  ],
+);
+
+export type RankedMintRun = typeof rankedMintRunsTable.$inferSelect;
+export type RankedMintCandidate = typeof rankedMintCandidatesTable.$inferSelect;
+export type RankedMintEvent = typeof rankedMintEventsTable.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // session

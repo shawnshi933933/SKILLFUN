@@ -10,6 +10,7 @@ import {
 const CHAIN_ID = 16661;
 const STORAGE_SIGNER_ENV = "STORAGE_UPLOADER_PRIVATE_KEY";
 const ADMIN_SIGNER_ENV = "ADMIN_PRIVATE_KEY";
+const BATCH_MINT_SIGNER_ENV = "COMMUNITY_MINT_PRIVATE_KEY";
 
 function normalizePrivateKey(raw: string | undefined, envName: string): `0x${string}` {
   if (!raw) throw new Error(`${envName} env var is not set`);
@@ -150,20 +151,28 @@ export function getAdminWalletClient() {
   });
 }
 
-export function getPublicClient() {
-  return createPublicClient({
+export function getBatchMintPrivateKey(): `0x${string}` {
+  return normalizePrivateKey(process.env[BATCH_MINT_SIGNER_ENV], BATCH_MINT_SIGNER_ENV);
+}
+
+export function isBatchMintSignerConfigured(): boolean {
+  return Boolean(process.env[BATCH_MINT_SIGNER_ENV]);
+}
+
+export function getBatchMintAccount() {
+  return privateKeyToAccount(getBatchMintPrivateKey());
+}
+
+export function getBatchMintWalletClient() {
+  const account = getBatchMintAccount();
+  return createWalletClient({
+    account,
     chain: ZEROG_MAINNET,
     transport: http(process.env.ZEROG_RPC_URL ?? "https://evmrpc.0g.ai"),
   });
 }
 
-/**
- * Refuse to use a governance-capable wallet for Storage uploads. This protects
- * against accidentally wiring an NFT/Oracle owner or Oracle operator into the
- * lower-privilege upload role.
- */
-export async function assertStorageUploaderIsUploadOnly(): Promise<void> {
-  const account = getStorageUploaderAccount();
+async function getManagementRoles(address: string): Promise<string[]> {
   const addresses = getAddresses(CHAIN_ID);
   const client = getPublicClient();
   const [nftOwner, oracleOwner, isOracleOperator] = await Promise.all([
@@ -181,16 +190,89 @@ export async function assertStorageUploaderIsUploadOnly(): Promise<void> {
       address: addresses.SkillFunOracle as `0x${string}`,
       abi: SkillFunOracle_ABI,
       functionName: "operators",
-      args: [account.address],
+      args: [address as `0x${string}`],
     }),
   ]);
 
-  const signer = account.address.toLowerCase();
-  const privilegedRoles = [
+  const signer = address.toLowerCase();
+  return [
     String(nftOwner).toLowerCase() === signer ? "SkillNFT owner" : null,
     String(oracleOwner).toLowerCase() === signer ? "Oracle owner" : null,
     Boolean(isOracleOperator) ? "Oracle operator" : null,
   ].filter((role): role is string => role !== null);
+}
+
+export async function assertBatchMintSignerIsLowPrivilege(): Promise<void> {
+  const account = getBatchMintAccount();
+  if (getStorageUploaderSignerSource()) {
+    const storage = getStorageUploaderAccount();
+    if (storage.address.toLowerCase() === account.address.toLowerCase()) {
+      throw new Error("Community Mint signer must not reuse the 0G Storage uploader wallet");
+    }
+  }
+  const roles = await getManagementRoles(account.address);
+  if (roles.length > 0) {
+    throw new Error(
+      `Community Mint signer ${account.address} has management privilege (${roles.join(", ")})`,
+    );
+  }
+}
+
+export async function getBatchMintSignerStatus(): Promise<{
+  configured: boolean;
+  address: string | null;
+  balance0G: string | null;
+  lowPrivilege: boolean | null;
+  detail: string;
+}> {
+  if (!isBatchMintSignerConfigured()) {
+    return {
+      configured: false,
+      address: null,
+      balance0G: null,
+      lowPrivilege: null,
+      detail: `${BATCH_MINT_SIGNER_ENV} is not configured.`,
+    };
+  }
+  try {
+    const account = getBatchMintAccount();
+    const balance = await getPublicClient().getBalance({ address: account.address });
+    await assertBatchMintSignerIsLowPrivilege();
+    return {
+      configured: true,
+      address: account.address,
+      balance0G: balance.toString(),
+      lowPrivilege: true,
+      detail: "Dedicated low-privilege Community Mint signer is ready.",
+    };
+  } catch (error) {
+    let address: string | null = null;
+    try { address = getBatchMintAccount().address; } catch { /* invalid key */ }
+    return {
+      configured: true,
+      address,
+      balance0G: null,
+      lowPrivilege: false,
+      detail: error instanceof Error ? error.message : "Community Mint signer validation failed.",
+    };
+  }
+}
+
+export function getPublicClient() {
+  return createPublicClient({
+    chain: ZEROG_MAINNET,
+    transport: http(process.env.ZEROG_RPC_URL ?? "https://evmrpc.0g.ai"),
+  });
+}
+
+/**
+ * Refuse to use a governance-capable wallet for Storage uploads. This protects
+ * against accidentally wiring an NFT/Oracle owner or Oracle operator into the
+ * lower-privilege upload role.
+ */
+export async function assertStorageUploaderIsUploadOnly(): Promise<void> {
+  const account = getStorageUploaderAccount();
+  const privilegedRoles = await getManagementRoles(account.address);
 
   if (privilegedRoles.length > 0) {
     throw new Error(

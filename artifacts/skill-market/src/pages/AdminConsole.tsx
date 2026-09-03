@@ -9,6 +9,7 @@ import Navbar from "@/components/Navbar";
 import AdminClaims from "@/pages/AdminClaims";
 import AdminTagManager from "@/pages/AdminTagManager";
 import AdminGovernance from "@/pages/AdminGovernance";
+import AdminRankedMint from "@/pages/AdminRankedMint";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -176,6 +177,7 @@ export default function AdminConsole() {
               <TabsTrigger value="runtime">AI Runtime</TabsTrigger>
               <TabsTrigger value="storage">Storage &amp; Signers</TabsTrigger>
               <TabsTrigger value="governance">Governance</TabsTrigger>
+              <TabsTrigger value="ranked-mint">Imports</TabsTrigger>
             </TabsList>
 
             <TabsContent value="overview" className="mt-6 space-y-6">
@@ -244,6 +246,9 @@ export default function AdminConsole() {
 
             <TabsContent value="governance">
               <AdminGovernance />
+            </TabsContent>
+            <TabsContent value="ranked-mint">
+              <AdminRankedMint />
             </TabsContent>
           </Tabs>
         )}
