@@ -11,3 +11,4 @@
 - [Ranked Mint control sessions](ranked-mint-control-sessions.md) — one wallet proof opens a scoped, expiring admin session; polling and server-run batches must not request repeated signatures.
 - [GitHub Skill snapshots](github-skill-snapshots.md) — discover nested SKILL.md files from immutable codeload archives, not anonymous GitHub tree/content API calls.
 - [0G Router model permissions](0g-router-model-permissions.md) — `/models` is a public catalog; verify access with bounded completion probes and cache only successful models.
+- [Cross-environment confirmed Mint merges](confirmed-mint-merges.md) — append only after chain-identity reconciliation; keep audit resumable and recompute derived counters.
