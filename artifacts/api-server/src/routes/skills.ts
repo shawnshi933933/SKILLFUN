@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { skillsTable, paymentProofsTable, curatorAuthorizationsTable, bundleSkillsTable, bundlesTable, skillContentCacheTable, invocationLogsTable } from "@workspace/db";
@@ -20,6 +19,7 @@ import { getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
 import { indexConfirmedSkillMint } from "../services/mint-index.js";
 import { getMarketplaceTagVocabulary, syncMarketplaceTagVocabulary, TagVocabularyUnavailableError } from "../services/tag-vocabulary.js";
+import { canonicalGitHubSkillIdentity, hashSkillContent } from "../services/ranked-mint-filter.js";
 
 const SKILL_NFT_ADDRESS = getAddresses(16661).SkillNFT.toLowerCase();
 
@@ -322,6 +322,7 @@ router.post("/skills/prepare-mint", async (req, res) => {
   // Normalize repoUrl: strip trailing slashes and whitespace so "owner/repo/"
   // and "owner/repo" are treated as the same repo everywhere in the system.
   const normalizedRepoUrl = repoUrl.trim().replace(/\/+$/, "");
+  const contentSha256 = skillFileContent ? hashSkillContent(skillFileContent) : undefined;
 
   // ── Server-side GitHub ownership guard (ownerMode: "mine") ──────────────
   // Prevents anyone from minting someone else's repo as their own by calling
@@ -343,26 +344,40 @@ router.post("/skills/prepare-mint", async (req, res) => {
   }
   // ─────────────────────────────────────────────────────────────────────────
 
-  // ── Repo uniqueness guard ────────────────────────────────────────────────
-  // Block minting only when this repo already has a *confirmed* on-chain NFT:
+  // ── Skill uniqueness guard ───────────────────────────────────────────────
+  // Block minting only when this Skill already has a *confirmed* on-chain NFT:
   //   mintStatus IN ('minted','claimed') AND token_id IS NOT NULL.
   // Records that are stuck with mintStatus='minted' but token_id=NULL are
   // stale/failed mints — they must NOT block a fresh attempt.
-  // Use sql`lower()` to tolerate case differences, and strip trailing slash
-  // from stored values so old records with a trailing slash are also caught.
+  // A branch and an immutable commit are references, not identity. Compare the
+  // normalized owner/repository + Skill path, plus the raw content fingerprint.
   let existing: { skillId: string; tokenId: number | null; repoUrl: string } | undefined;
   try {
-    [existing] = await db
-      .select({ skillId: skillsTable.skillId, tokenId: skillsTable.tokenId, repoUrl: skillsTable.repoUrl })
+    const confirmed = await db
+      .select({
+        skillId: skillsTable.skillId,
+        tokenId: skillsTable.tokenId,
+        repoUrl: skillsTable.repoUrl,
+        manifestOwner: skillsTable.manifestOwner,
+        meta: skillsTable.meta,
+      })
       .from(skillsTable)
       .where(
         and(
-          sql`lower(rtrim(${skillsTable.repoUrl}, '/')) = lower(${normalizedRepoUrl})`,
           inArray(skillsTable.mintStatus, ["minted", "claimed"]),
           isNotNull(skillsTable.tokenId),
         )
-      )
-      .limit(1);
+      );
+    const requestedIdentity = canonicalGitHubSkillIdentity(normalizedRepoUrl);
+    existing = confirmed.find(skill => {
+      const storedIdentity = canonicalGitHubSkillIdentity(skill.repoUrl)
+        ?? canonicalGitHubSkillIdentity(skill.manifestOwner);
+      const storedContentSha = skill.meta?.contentSha256;
+      return Boolean(
+        (requestedIdentity && requestedIdentity === storedIdentity)
+        || (contentSha256 && typeof storedContentSha === "string" && contentSha256 === storedContentSha)
+      );
+    });
   } catch (err) {
     logger.error({ err, normalizedRepoUrl }, "prepare-mint: uniqueness check failed");
     apiError(res, ErrorCode.INTERNAL, "Database error during uniqueness check");
@@ -371,8 +386,8 @@ router.post("/skills/prepare-mint", async (req, res) => {
 
   if (existing) {
     apiError(res, ErrorCode.CONFLICT,
-      `This repo already has a minted Skill NFT (skillId: ${existing.skillId}` +
-      (existing.tokenId != null ? `, token #${existing.tokenId}` : "") + "). Each repo can only be minted once.",
+      `This Skill already has a minted NFT (skillId: ${existing.skillId}` +
+      (existing.tokenId != null ? `, token #${existing.tokenId}` : "") + "). Equivalent GitHub refs and identical SKILL.md content cannot be minted twice.",
     );
     return;
   }
@@ -412,12 +427,6 @@ router.post("/skills/prepare-mint", async (req, res) => {
     apiError(res, ErrorCode.RPC_ERROR, "Failed to upload manifest");
     return;
   }
-
-  // Compute content SHA-256 so the first sync can detect no-change correctly.
-  // Only set when real skill file content was provided (not just the manifest envelope).
-  const contentSha256 = skillFileContent
-    ? crypto.createHash("sha256").update(skillFileContent.trim(), "utf8").digest("hex")
-    : undefined;
 
   // Create DB record (pending — confirmed after user's tx lands)
   // aesKey is stored in DB only — never sent to client or on-chain
@@ -1053,7 +1062,7 @@ router.post("/skills/:id/update-content", async (req, res) => {
   // Check content SHA-256 BEFORE uploading to 0G.
   // Uploading is not idempotent (random AES key + IV each time), so we compare
   // a SHA-256 of the raw text stored in meta rather than the 0G rootHash.
-  const newContentSha = crypto.createHash("sha256").update(resolvedContent.trim(), "utf8").digest("hex");
+  const newContentSha = hashSkillContent(resolvedContent);
   const meta = (skill.meta as Record<string, unknown>) ?? {};
   const existingContentSha = meta.contentSha256 as string | undefined;
 
@@ -1222,7 +1231,7 @@ router.post("/skills/:id/prepare-sync", async (req, res) => {
   }
 
   // SHA-256 dedup check — same as update-content
-  const newContentSha = crypto.createHash("sha256").update(fetched.trim(), "utf8").digest("hex");
+  const newContentSha = hashSkillContent(fetched);
   const meta = (skill.meta as Record<string, unknown>) ?? {};
   if (meta.contentSha256 === newContentSha) {
     // Content hasn't changed — clear any stale authEpoch = -1 flags for ALL curators

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildImportedSourceIndex, filterRankedRows } from "../src/services/ranked-mint-filter.ts";
+import {
+  buildImportedSourceIndex,
+  canonicalGitHubSkillIdentity,
+  filterRankedRows,
+  hashSkillContent,
+} from "../src/services/ranked-mint-filter.ts";
 
 const row = (rank: number, repoUrl: string, slug: string) => ({
   rank,
@@ -90,4 +95,29 @@ test("deduplicates rows across independently fetched pages", () => {
   assert.deepEqual(first.rows.map(candidate => candidate.skillName), ["one"]);
   assert.deepEqual(second.rows.map(candidate => candidate.skillName), ["two"]);
   assert.equal(second.duplicateRows, 1);
+});
+
+test("treats branch and immutable commit links as the same Skill identity", () => {
+  const branch = canonicalGitHubSkillIdentity(
+    "vercel-labs/skills/tree/main/skills/find-skills",
+  );
+  const commit = canonicalGitHubSkillIdentity(
+    "https://github.com/vercel-labs/skills/tree/435076e78988e1e6ec40d00b0b1d76bdbbc5419a/skills/find-skills",
+  );
+  assert.equal(branch, "vercel-labs/skills:skills/find-skills");
+  assert.equal(commit, branch);
+});
+
+test("keeps different Skill paths in one repository distinct", () => {
+  assert.notEqual(
+    canonicalGitHubSkillIdentity("owner/repo/tree/main/skills/one"),
+    canonicalGitHubSkillIdentity("owner/repo/tree/main/skills/two"),
+  );
+});
+
+test("normalizes line endings and outer whitespace for content fingerprints", () => {
+  assert.equal(
+    hashSkillContent("# Skill\r\n\r\nBody\r\n"),
+    hashSkillContent("\n# Skill\n\nBody\n\n"),
+  );
 });

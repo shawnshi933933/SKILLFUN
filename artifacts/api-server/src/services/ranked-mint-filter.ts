@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { SkillsShRow } from "./ranked-mint-parser.js";
 
 type ImportedSourceRecord = {
@@ -14,11 +15,11 @@ export type ImportedSourceIndex = {
   repositoryOnly: Set<string>;
 };
 
-function normalizePath(path: string): string {
+export function normalizeSkillPath(path: string): string {
   return path.replace(/^\/+|\/+$/g, "").replace(/\/?SKILL\.md$/i, "").toLowerCase();
 }
 
-function parseGitHubSource(value: string): { repo: string; path: string | null } | null {
+export function parseGitHubSource(value: string): { repo: string; path: string | null } | null {
   let source = value.trim().replace(/[?#].*$/, "").replace(/\/+$/, "");
   if (!source) return null;
   if (/^git@github\.com:/i.test(source)) {
@@ -45,7 +46,18 @@ function parseGitHubSource(value: string): { repo: string; path: string | null }
   const path = tail[0]?.toLowerCase() === "tree" || tail[0]?.toLowerCase() === "blob"
     ? tail.slice(2).join("/")
     : tail.join("/");
-  return { repo: `${owner}/${repository}`, path: path ? normalizePath(path) : null };
+  return { repo: `${owner}/${repository}`, path: path ? normalizeSkillPath(path) : null };
+}
+
+export function canonicalGitHubSkillIdentity(value: string): string | null {
+  const source = parseGitHubSource(value);
+  if (!source) return null;
+  return source.path ? `${source.repo}:${source.path}` : source.repo;
+}
+
+export function hashSkillContent(content: string): string {
+  const normalized = content.replace(/\r\n?/g, "\n").trim();
+  return crypto.createHash("sha256").update(normalized, "utf8").digest("hex");
 }
 
 export function skillsShPathHint(skillsShUrl: string): string {
@@ -58,7 +70,7 @@ export function skillsShPathHint(skillsShUrl: string): string {
 
 function addPath(index: ImportedSourceIndex, repo: string | null, path: string | null | undefined): void {
   if (!repo || !path) return;
-  const normalized = normalizePath(path);
+  const normalized = normalizeSkillPath(path);
   if (!normalized) return;
   index.exactPaths.add(`${repo}:${normalized}`);
   const slug = normalized.split("/").at(-1);
@@ -80,7 +92,7 @@ export function buildImportedSourceIndex(records: ImportedSourceRecord[]): Impor
     for (const value of [record.repoUrl, record.manifestOwner]) {
       const source = value ? parseGitHubSource(value) : null;
       if (!source) continue;
-      const path = record.skillPath ? normalizePath(record.skillPath) : source.path;
+      const path = record.skillPath ? normalizeSkillPath(record.skillPath) : source.path;
       if (path) addPath(index, source.repo, path);
       else index.repositoryOnly.add(source.repo);
     }
@@ -90,7 +102,7 @@ export function buildImportedSourceIndex(records: ImportedSourceRecord[]): Impor
 
 export function isImportedRankedRow(row: SkillsShRow, index: ImportedSourceIndex): boolean {
   const repo = parseGitHubSource(row.repoUrl)?.repo ?? null;
-  const hint = normalizePath(skillsShPathHint(row.skillsShUrl));
+  const hint = normalizeSkillPath(skillsShPathHint(row.skillsShUrl));
   if (!repo || !hint) return false;
   // A legacy import with no path cannot be safely distinguished from another
   // Skill in that repository, so fail closed and exclude the repository.

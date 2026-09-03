@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { nanoid } from "nanoid";
 import { parseEther } from "viem";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import {
   db, rankedMintCandidatesTable, rankedMintEventsTable, rankedMintRunsTable,
   skillsTable,
@@ -20,7 +20,7 @@ import {
   getBatchMintAccount, getBatchMintSignerStatus, isBatchMintSignerConfigured,
 } from "./wallet.js";
 import { getAddresses } from "@workspace/abi";
-import { buildImportedSourceIndex, filterRankedRows } from "./ranked-mint-filter.js";
+import { buildImportedSourceIndex, filterRankedRows, hashSkillContent } from "./ranked-mint-filter.js";
 import {
   getMarketplaceTagVocabulary,
   refreshMarketplaceTagVocabulary,
@@ -214,18 +214,24 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
     if (licenseResult.reason) return skip(candidate, licenseResult.reason);
     const redFlag = scanSkillContent(file);
     if (redFlag) return skip(candidate, `Security review rejected content (${redFlag})`);
-    const sha = crypto.createHash("sha256").update(file).digest("hex");
+    const sha = hashSkillContent(file);
     const identity = `${repo.canonical}:${path.toLowerCase()}`;
-    const [duplicate, duplicateContent] = await Promise.all([
+    const [duplicate, duplicateContent, existingContent] = await Promise.all([
       db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable)
         .where(and(eq(rankedMintCandidatesTable.sourceIdentity, identity), ne(rankedMintCandidatesTable.id, candidate.id))).limit(1),
       db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable)
         .where(and(eq(rankedMintCandidatesTable.contentSha256, sha), ne(rankedMintCandidatesTable.id, candidate.id))).limit(1),
+      db.select({ id: skillsTable.skillId }).from(skillsTable)
+        .where(and(
+          sql`${skillsTable.meta}->>'contentSha256' = ${sha}`,
+          inArray(skillsTable.mintStatus, ["minted", "claimed"]),
+          isNotNull(skillsTable.tokenId),
+        )).limit(1),
     ]);
     const canonicalSource = `${repo.canonical}/tree/${commit}/${path.replace(/\/?SKILL\.md$/i, "")}`.replace(/\/$/, "");
     const existingSkill = await db.select({ id: skillsTable.skillId }).from(skillsTable).where(eq(skillsTable.repoUrl, canonicalSource)).limit(1);
     if (duplicate.length || existingSkill.length) return skip(candidate, "Canonical source already imported");
-    if (duplicateContent.length) return skip(candidate, "Identical Skill content already imported");
+    if (duplicateContent.length || existingContent.length) return skip(candidate, "Identical Skill content already imported");
     let vocabulary: string[];
     try {
       vocabulary = getMarketplaceTagVocabulary();
@@ -269,7 +275,7 @@ async function refetchFrozen(candidate: typeof rankedMintCandidatesTable.$inferS
   const response = await fetch(url, { headers: { "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
   if (!response.ok) throw new Error(`Frozen source fetch returned ${response.status}`);
   const text = await response.text();
-  if (crypto.createHash("sha256").update(text).digest("hex") !== candidate.contentSha256 || scanSkillContent(text)) throw new Error("Frozen content verification failed");
+  if (hashSkillContent(text) !== candidate.contentSha256 || scanSkillContent(text)) throw new Error("Frozen content verification failed");
   return text;
 }
 
