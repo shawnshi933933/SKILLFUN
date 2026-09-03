@@ -24,7 +24,7 @@ import {
 } from "../services/ai.js";
 import {
   createRankedMintRun, dryRunRankedMint, executeRankedMint, pauseRankedMint,
-  getRankedMintDetail, getRankedMintOverview, rankedMintReport,
+  failRankedMintRun, getRankedMintDetail, getRankedMintOverview, rankedMintReport,
   retryRankedMintCandidate, retryRankedMintRun,
 } from "../services/ranked-mint.js";
 
@@ -54,20 +54,30 @@ router.post("/admin/ranked-mint/runs", authMiddleware("admin:ranked-mint-write")
 router.post("/admin/ranked-mint/runs/:id/dry-run", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
-  void dryRunRankedMint(runId).catch(err => logger.error({ err, runId }, "ranked dry run failed"));
+  void dryRunRankedMint(runId).catch(async err => {
+    logger.error({ err, runId }, "ranked dry run failed");
+    await failRankedMintRun(runId, err).catch(recordErr => logger.error({ err: recordErr, runId }, "failed to persist ranked dry run error"));
+  });
   res.status(202).json({ run: await getRankedMintDetail(runId) });
 });
 router.post("/admin/ranked-mint/runs/:id/start-sample", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
-  void executeRankedMint(runId, "sample").catch(err => logger.error({ err, runId }, "ranked sample failed"));
+  const sampleSize = Math.max(1, Math.min(Number((req.body as any)?.sampleSize ?? 1), 10));
+  void executeRankedMint(runId, "sample", sampleSize).catch(async err => {
+    logger.error({ err, runId }, "ranked sample failed");
+    await failRankedMintRun(runId, err).catch(recordErr => logger.error({ err: recordErr, runId }, "failed to persist ranked sample error"));
+  });
   res.status(202).json({ run: await getRankedMintDetail(runId) });
 });
 router.post("/admin/ranked-mint/runs/:id/continue", authMiddleware("admin:ranked-mint-write"), async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
   const batchSize = Number((req.body as any)?.batchSize ?? 100);
-  void executeRankedMint(runId, "continue", batchSize).catch(err => logger.error({ err, runId }, "ranked continuation failed"));
+  void executeRankedMint(runId, "continue", batchSize).catch(async err => {
+    logger.error({ err, runId }, "ranked continuation failed");
+    await failRankedMintRun(runId, err).catch(recordErr => logger.error({ err: recordErr, runId }, "failed to persist ranked continuation error"));
+  });
   res.status(202).json({ run: await getRankedMintDetail(runId) });
 });
 router.post("/admin/ranked-mint/runs/:id/pause", authMiddleware("admin:ranked-mint-write"), async (req, res) => {

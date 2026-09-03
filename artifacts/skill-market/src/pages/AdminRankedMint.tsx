@@ -45,6 +45,8 @@ function StatusBadge({ status, className = "" }: { status: string, className?: s
       break;
     case "running":
     case "staged":
+    case "checking":
+    case "dry_running":
       colors = "border-blue-500/30 bg-blue-500/10 text-blue-600";
       break;
     case "failed":
@@ -87,8 +89,8 @@ export default function AdminRankedMint() {
   const [detailLoading, setDetailLoading] = useState(false);
   
   const [newRunOpen, setNewRunOpen] = useState(false);
-  const [newLimit, setNewLimit] = useState<number>(1000);
-  const [newBudget, setNewBudget] = useState<string>("10");
+  const [newLimit, setNewLimit] = useState<number>(10);
+  const [newBudget, setNewBudget] = useState<string>("100");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
@@ -106,7 +108,7 @@ export default function AdminRankedMint() {
     } finally {
       setLoading(false);
     }
-  }, [isConnected, sign, toast, selectedRunId]);
+  }, [isConnected, sign, toast]);
 
   useEffect(() => { loadOverview(); }, [loadOverview]);
 
@@ -126,6 +128,15 @@ export default function AdminRankedMint() {
   useEffect(() => {
     if (selectedRunId) loadRunDetail(selectedRunId);
   }, [selectedRunId, loadRunDetail]);
+
+  useEffect(() => {
+    if (!selectedRunId || !runDetail || !["pending", "dry_running", "running"].includes(runDetail.status)) return;
+    const timer = window.setInterval(() => {
+      void loadRunDetail(selectedRunId);
+      void loadOverview();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [selectedRunId, runDetail?.status, loadRunDetail, loadOverview]);
 
   const handleCreateRun = async () => {
     try {
@@ -149,7 +160,9 @@ export default function AdminRankedMint() {
     try {
       setActionLoading(action);
       const sig = await sign("admin:ranked-mint-write");
-      const data = await rankedMintApi[action](selectedRunId, sig);
+      const data = action === "startSample"
+        ? await rankedMintApi.startSample(selectedRunId, sig, 1)
+        : await rankedMintApi[action](selectedRunId, sig);
       setRunDetail(data.run);
       toast({ title: "Action executed" });
       loadOverview();
@@ -174,6 +187,22 @@ export default function AdminRankedMint() {
       URL.revokeObjectURL(url);
     } catch (err) {
       toast({ title: "Report download failed", description: String(err), variant: "destructive" });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleRetryCandidate = async (candidateId: string) => {
+    if (!selectedRunId) return;
+    try {
+      setActionLoading(candidateId);
+      const sig = await sign("admin:ranked-mint-write");
+      const data = await rankedMintApi.retryCandidate(selectedRunId, candidateId, sig);
+      setRunDetail(data.run);
+      toast({ title: "Candidate rechecked" });
+      void loadOverview();
+    } catch (err) {
+      toast({ title: "Candidate retry failed", description: String(err), variant: "destructive" });
     } finally {
       setActionLoading(null);
     }
@@ -283,6 +312,7 @@ export default function AdminRankedMint() {
                   <p className="text-xs text-muted-foreground font-medium">
                     Source: <span className="text-foreground">{runDetail.source}</span> · Started: {new Date(runDetail.createdAt).toLocaleString()}
                   </p>
+                   {runDetail.error && <p className="mt-2 max-w-2xl text-xs font-medium text-amber-600">{runDetail.error}</p>}
                 </div>
                 
                 <div className="flex gap-2 items-center">
@@ -293,10 +323,10 @@ export default function AdminRankedMint() {
                   )}
                   {runDetail.status === "ready" && (
                     <Button onClick={() => handleAction("startSample")} disabled={!!actionLoading} size="sm" className="shadow-sm">
-                      {actionLoading === "startSample" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Activity className="w-4 h-4 mr-2"/>} Start Sample
+                      {actionLoading === "startSample" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Activity className="w-4 h-4 mr-2"/>} Mint 1 Sample
                     </Button>
                   )}
-                  {(runDetail.status === "running" || runDetail.status === "ready" || runDetail.status === "paused") && (
+                  {runDetail.status === "paused" && (
                     <Button onClick={() => handleAction("continueRun")} disabled={!!actionLoading} size="sm" className="shadow-sm">
                       {actionLoading === "continueRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2 fill-current"/>} Continue
                     </Button>
@@ -381,6 +411,19 @@ export default function AdminRankedMint() {
                           <td className="px-5 py-3">
                             <StatusBadge status={c.status} className="mb-1 block w-fit shadow-sm" />
                             {c.reason && <div className="text-[10px] text-destructive/80 font-medium max-w-[180px] truncate" title={c.reason}>{c.reason}</div>}
+                            {(c.status === "skipped" || c.status === "failed") && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="mt-1 h-6 px-2 text-[10px]"
+                                disabled={actionLoading === c.id}
+                                onClick={() => void handleRetryCandidate(c.id)}
+                              >
+                                {actionLoading === c.id ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
+                                Recheck
+                              </Button>
+                            )}
                           </td>
                           <td className="px-5 py-3">
                             <Badge variant="outline" className="text-[10px] font-medium bg-background">{c.aiStatus}</Badge>
@@ -463,9 +506,9 @@ export default function AdminRankedMint() {
                 value={newBudget} 
                 onChange={e => setNewBudget(e.target.value)} 
                 className="font-mono"
-                placeholder="10.0"
+                placeholder="100.0"
               />
-              <p className="text-[11px] text-muted-foreground font-medium">Max W0G spend for gas/fees. Prevents runaway costs.</p>
+              <p className="text-[11px] text-muted-foreground font-medium">Configurable run budget. This is no longer capped at 10 W0G.</p>
             </div>
           </div>
           <DialogFooter>

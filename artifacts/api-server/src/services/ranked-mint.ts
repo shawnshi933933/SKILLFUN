@@ -22,20 +22,26 @@ import { getAddresses } from "@workspace/abi";
 import { getMarketplaceTagVocabulary } from "./tag-vocabulary.js";
 
 const SOURCE = "https://skills.sh/";
-const MAX_BUDGET = parseEther("10");
+const DEFAULT_BUDGET = parseEther("100");
 const ESTIMATED_ITEM_COST = parseEther("0.02");
 const ITEM_RESERVATION = parseEther("0.05");
 const LEASE_MS = 2 * 60_000;
 const PERMISSIVE = new Set(["mit", "apache-2.0", "bsd-2-clause", "bsd-3-clause", "isc", "0bsd", "unlicense", "cc0-1.0", "mpl-2.0"]);
-import { parseSkillsShHtml, scanSkillContent } from "./ranked-mint-parser.js";
-export { parseSkillsShHtml, scanSkillContent } from "./ranked-mint-parser.js";
+import { parseSkillsShApi, parseSkillsShHtml, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
+export { parseSkillsShApi, parseSkillsShHtml, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
 function canonicalRepo(repo: string): { owner: string; repo: string; canonical: string } | null {
   const m = repo.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:\/|$)/);
   return m ? { owner: m[1], repo: m[2], canonical: `${m[1].toLowerCase()}/${m[2].toLowerCase()}` } : null;
 }
 async function githubJson(url: string): Promise<any> {
   const response = await fetch(url, { headers: { Accept: "application/vnd.github+json", "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
-  if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+  if (!response.ok) {
+    const reset = Number(response.headers.get("x-ratelimit-reset"));
+    const suffix = response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0" && Number.isFinite(reset)
+      ? `; anonymous API limit resets at ${new Date(reset * 1000).toISOString()}`
+      : "";
+    throw new Error(`GitHub returned ${response.status}${suffix}`);
+  }
   return response.json();
 }
 async function addEvent(runId: string, label: string, detail?: string, candidateId?: string) {
@@ -48,50 +54,93 @@ async function getRun(id: string) {
 }
 
 export async function createRankedMintRun(input: { limit: number; budgetWei?: string; createdBy: string }) {
-  if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 1000) throw new Error("limit must be an integer from 1 through 1000");
-  const budget = input.budgetWei ? BigInt(input.budgetWei) : MAX_BUDGET;
-  if (budget <= 0n || budget > MAX_BUDGET) throw new Error("budget must be positive and is hard capped at 10 W0G");
-  const response = await fetch(SOURCE, { headers: { "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
-  if (!response.ok) throw new Error(`skills.sh snapshot failed (${response.status})`);
-  const rows = parseSkillsShHtml(await response.text()).slice(0, input.limit);
+  if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 10000) throw new Error("limit must be an integer from 1 through 10000");
+  const budget = input.budgetWei ? BigInt(input.budgetWei) : DEFAULT_BUDGET;
+  if (budget <= 0n) throw new Error("budget must be positive");
+  const oidc = process.env.VERCEL_OIDC_TOKEN?.trim();
+  let rows: ReturnType<typeof parseSkillsShHtml> = [];
+  let source = SOURCE;
+  if (oidc) {
+    const perPage = Math.min(500, Math.max(1, input.limit));
+    for (let page = 0; rows.length < input.limit; page++) {
+      const url = `https://skills.sh/api/v1/skills?view=all-time&page=${page}&per_page=${perPage}`;
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${oidc}`, "User-Agent": "skillfun-ranked-mint" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) throw new Error(`skills.sh API snapshot failed (${response.status})`);
+      const parsed = parseSkillsShApi(await response.json(), page, perPage);
+      rows.push(...parsed);
+      if (parsed.length < perPage) break;
+    }
+    source = "https://skills.sh/api/v1/skills?view=all-time";
+  } else {
+    const response = await fetch(SOURCE, { headers: { "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`skills.sh snapshot failed (${response.status})`);
+    rows = parseSkillsShHtml(await response.text()).slice(0, input.limit);
+    source = `${SOURCE} (HTML fallback; API OIDC not configured)`;
+  }
+  const deduped = [...new Map(rows.map(row => [row.sourceId ?? `${row.repoUrl}:${row.skillsShUrl}`, row])).values()].slice(0, input.limit);
   const id = `rmr_${nanoid()}`;
   await db.transaction(async tx => {
-    await tx.insert(rankedMintRunsTable).values({ id, source: SOURCE, snapshotAt: new Date(), limit: input.limit, target: rows.length, budgetLimitWei: budget.toString(), createdBy: input.createdBy });
-    if (rows.length) await tx.insert(rankedMintCandidatesTable).values(rows.map(r => ({
+    await tx.insert(rankedMintRunsTable).values({ id, source, snapshotAt: new Date(), limit: input.limit, target: deduped.length, budgetLimitWei: budget.toString(), createdBy: input.createdBy });
+    if (deduped.length) await tx.insert(rankedMintCandidatesTable).values(deduped.map(r => ({
       id: `rmc_${nanoid()}`, runId: id, rank: r.rank, skillName: r.skillName, repoUrl: r.repoUrl,
       skillPath: new URL(r.skillsShUrl).pathname.split("/").filter(Boolean).slice(2).join("/"),
       sourceIdentity: `${r.repoUrl.toLowerCase()}:${new URL(r.skillsShUrl).pathname.split("/").filter(Boolean).slice(2).join("/").toLowerCase()}`,
       skillsShUrl: r.skillsShUrl, installCount: r.installCount,
     })));
   });
-  await addEvent(id, "snapshot", `Persisted ${rows.length}/${input.limit} ranked rows${rows.length < input.limit ? "; source shortfall" : ""}`);
+  await addEvent(id, "snapshot", `Persisted ${deduped.length}/${input.limit} ranked rows${deduped.length < input.limit ? "; source shortfall" : ""}`);
   return getRun(id);
+}
+
+export async function failRankedMintRun(runId: string, error: unknown) {
+  const detail = error instanceof Error ? error.message : String(error);
+  await db.update(rankedMintRunsTable).set({ status: "failed", error: detail.slice(0, 1000), updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
+  await addEvent(runId, "run_failed", detail.slice(0, 1000));
+}
+
+type RepoSnapshot = { info: any; commit: string; paths: string[] };
+const repoSnapshotCache = new Map<string, Promise<RepoSnapshot>>();
+
+async function getRepoSnapshot(repo: { owner: string; repo: string; canonical: string }): Promise<RepoSnapshot> {
+  let cached = repoSnapshotCache.get(repo.canonical);
+  if (!cached) {
+    cached = (async () => {
+      const info = await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}`);
+      const commit = String(info.default_branch
+        ? (await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}/commits/${encodeURIComponent(info.default_branch)}`)).sha
+        : "");
+      if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error("Could not resolve immutable commit");
+      const tree = await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}/git/trees/${commit}?recursive=1`);
+      const paths = Array.isArray(tree.tree)
+        ? tree.tree.filter((entry: any) => entry?.type === "blob").map((entry: any) => String(entry.path))
+        : [];
+      return { info, commit, paths };
+    })();
+    repoSnapshotCache.set(repo.canonical, cached);
+  }
+  return cached;
 }
 
 async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$inferSelect) {
   const repo = canonicalRepo(candidate.repoUrl);
   if (!repo) return skip(candidate, "Repository is not an owner/repo GitHub source");
   try {
-    const info = await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}`);
+    await db.update(rankedMintCandidatesTable).set({ status: "checking", aiStatus: "pending", reason: null, updatedAt: new Date() })
+      .where(eq(rankedMintCandidatesTable.id, candidate.id));
+    const { info, commit, paths } = await getRepoSnapshot(repo);
     const license = String(info.license?.spdx_id ?? "").toLowerCase();
     if (!PERMISSIVE.has(license)) return skip(candidate, `License rejected: ${license || "missing/unknown"}`);
-    const commit = String(info.default_branch ? (await githubJson(`https://api.github.com/repos/${repo.owner}/${repo.repo}/commits/${encodeURIComponent(info.default_branch)}`)).sha : "");
-    if (!/^[0-9a-f]{40}$/i.test(commit)) return skip(candidate, "Could not resolve immutable commit");
-    const slug = candidate.skillPath.replace(/^\/+|\/+$/g, "");
-    const paths = [...new Set([
-      `${slug}/SKILL.md`,
-      `skills/${slug}/SKILL.md`,
-      `${slug}/skill.md`,
-      "SKILL.md",
-    ])];
+    const path = selectSkillManifestPath(paths, candidate.skillPath);
     let file: any;
-    let path = "";
-    for (const candidatePath of paths) {
-      const response = await fetch(`https://api.github.com/repos/${repo.owner}/${repo.repo}/contents/${candidatePath}?ref=${commit}`, { headers: { Accept: "application/vnd.github.raw", "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
-      if (response.ok) { file = await response.text(); path = candidatePath; break; }
-      if (response.status !== 404) throw new Error(`GitHub content returned ${response.status}`);
+    if (path) {
+      const response = await fetch(`https://api.github.com/repos/${repo.owner}/${repo.repo}/contents/${path}?ref=${commit}`, { headers: { Accept: "application/vnd.github.raw", "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
+      if (response.ok) file = await response.text();
+      else if (response.status !== 404) throw new Error(`GitHub content returned ${response.status}`);
     }
-    if (!file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit");
+    if (!path || !file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit");
     const redFlag = scanSkillContent(file);
     if (redFlag) return skip(candidate, `Security review rejected content (${redFlag})`);
     const sha = crypto.createHash("sha256").update(file).digest("hex");
@@ -118,10 +167,15 @@ export async function dryRunRankedMint(runId: string) {
   if (!["pending", "paused", "ready", "failed"].includes(run.status)) throw new Error(`Cannot dry-run ${run.status} run`);
   await db.update(rankedMintRunsTable).set({ status: "dry_running", error: null, updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
   const candidates = await db.select().from(rankedMintCandidatesTable).where(and(eq(rankedMintCandidatesTable.runId, runId), inArray(rankedMintCandidatesTable.status, ["discovered", "failed"]))).orderBy(asc(rankedMintCandidatesTable.rank));
-  for (let i = 0; i < candidates.length; i += 4) await Promise.all(candidates.slice(i, i + 4).map(stageCandidate));
-  await db.update(rankedMintRunsTable).set({ status: "ready", updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
-  await addEvent(runId, "dry_run_complete", `Checked ${candidates.length} candidates; no transactions were sent`);
-  return getRun(runId);
+  try {
+    for (const candidate of candidates) await stageCandidate(candidate);
+    await db.update(rankedMintRunsTable).set({ status: "ready", updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
+    await addEvent(runId, "dry_run_complete", `Checked ${candidates.length} candidates; no transactions were sent`);
+    return getRun(runId);
+  } catch (error) {
+    await failRankedMintRun(runId, error);
+    throw error;
+  }
 }
 
 async function refetchFrozen(candidate: typeof rankedMintCandidatesTable.$inferSelect): Promise<string> {
@@ -195,7 +249,7 @@ async function reconcileSubmittedMints(runId: string) {
   }
 }
 
-export async function executeRankedMint(runId: string, mode: "sample" | "continue", requested = 100) {
+export async function executeRankedMint(runId: string, mode: "sample" | "continue", requested = 1) {
   const run = await getRun(runId);
   if (!isBatchMintSignerConfigured()) throw new Error("COMMUNITY_MINT_PRIVATE_KEY is required before live execution");
   await assertBatchMintSignerIsLowPrivilege();
@@ -213,7 +267,7 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
     const eligible = await db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable).where(and(eq(rankedMintCandidatesTable.runId, runId), eq(rankedMintCandidatesTable.status, "staged"))).limit(1);
     if (eligible.length) throw new Error("A successful sample is required before continue");
   }
-  const take = Math.min(mode === "sample" ? 20 : Math.max(1, Math.min(requested, 100)), 100);
+  const take = Math.max(1, Math.min(requested, 100));
   const workerId = crypto.randomUUID();
   const leaseUntil = new Date(Date.now() + LEASE_MS);
   const expectedStatus = mode === "sample" ? "ready" : "paused";
@@ -337,11 +391,11 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
   if (mode === "sample") {
     const minted = await db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable)
       .where(and(eq(rankedMintCandidatesTable.runId, runId), eq(rankedMintCandidatesTable.status, "minted"))).limit(1);
-    const sampleSucceeded = minted.length > 0 || claimedCount === 0;
+    const sampleSucceeded = minted.length > 0;
     await db.update(rankedMintRunsTable).set({
       status: sampleSucceeded ? "paused" : "failed",
       sampleCompletedAt: sampleSucceeded ? new Date() : null,
-      error: sampleSucceeded ? "20-item sample completed; administrator approval is required before continuing" : "Sample did not produce a confirmed Mint",
+      error: sampleSucceeded ? `${take}-item sample completed; administrator approval is required before continuing` : "Sample did not produce a confirmed Mint",
       updatedAt: new Date(),
     }).where(eq(rankedMintRunsTable.id, runId));
   } else {
@@ -377,6 +431,7 @@ function summarize(run: typeof rankedMintRunsTable.$inferSelect, candidates: (ty
     minted: count(["minted"]), failed: count(["failed"]), skipped: count(["skipped"]),
     currentBatch: run.currentBatch, batchSize: run.batchSize,
     budgetLimitW0G: run.budgetLimitWei, spentW0G: run.spentWei,
+    error: run.error ?? undefined,
     createdAt: run.createdAt.toISOString(), updatedAt: run.updatedAt.toISOString(),
   };
 }
@@ -403,15 +458,16 @@ export async function getRankedMintOverview() {
   }));
   const signer = await getBatchMintSignerStatus();
   const spent = runs.reduce((sum, run) => sum + BigInt(run.spentWei), 0n);
+  const limit = runs.reduce((sum, run) => sum + BigInt(run.budgetLimitWei), 0n);
   return {
     runs: details,
     signer: { configured: signer.configured && signer.lowPrivilege === true, address: signer.address, balance0G: signer.balance0G, detail: signer.detail },
-    budget: { limitW0G: MAX_BUDGET.toString(), spentW0G: spent.toString(), remainingW0G: (MAX_BUDGET > spent ? MAX_BUDGET - spent : 0n).toString() },
+    budget: { limitW0G: limit.toString(), spentW0G: spent.toString(), remainingW0G: (limit > spent ? limit - spent : 0n).toString() },
   };
 }
 
 export async function retryRankedMintRun(runId: string) {
   await db.update(rankedMintCandidatesTable).set({ status: "discovered", reason: null, updatedAt: new Date() })
-    .where(and(eq(rankedMintCandidatesTable.runId, runId), eq(rankedMintCandidatesTable.status, "failed")));
+    .where(and(eq(rankedMintCandidatesTable.runId, runId), inArray(rankedMintCandidatesTable.status, ["failed", "skipped"])));
   return dryRunRankedMint(runId);
 }

@@ -745,11 +745,13 @@ export interface RankedMintRunSummary {
   batchSize: number;
   budgetLimitW0G: string;
   spentW0G: string;
+  error?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface RankedMintCandidate {
+  id: string;
   rank: number;
   skillName: string;
   repoUrl: string;
@@ -801,14 +803,23 @@ export const rankedMintApi = {
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}`, { headers: { "X-Wallet-Signature": sigHeader } }),
   dryRun: (id: string, sigHeader: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/dry-run`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
-  startSample: (id: string, sigHeader: string) =>
-    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/start-sample`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
+  startSample: (id: string, sigHeader: string, sampleSize = 1) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/start-sample`, {
+      method: "POST",
+      headers: { "X-Wallet-Signature": sigHeader },
+      body: JSON.stringify({ sampleSize }),
+    }),
   continueRun: (id: string, sigHeader: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/continue`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
   pauseRun: (id: string, sigHeader: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/pause`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
   retryRun: (id: string, sigHeader: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/retry`, { method: "POST", headers: { "X-Wallet-Signature": sigHeader } }),
+  retryCandidate: (id: string, candidateId: string, sigHeader: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/candidates/${candidateId}/retry`, {
+      method: "POST",
+      headers: { "X-Wallet-Signature": sigHeader },
+    }),
   downloadReport: async (id: string, sigHeader: string) => {
     const res = await fetch(`${API_BASE}/admin/ranked-mint/runs/${id}/report?format=csv`, {
       credentials: "include",

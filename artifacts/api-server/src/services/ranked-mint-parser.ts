@@ -16,6 +16,7 @@ export type SkillsShRow = {
   repoUrl: string;
   skillsShUrl: string;
   installCount: number;
+  sourceId?: string;
 };
 
 function canonicalRepo(repo: string): boolean {
@@ -56,6 +57,59 @@ export function parseSkillsShHtml(html: string): SkillsShRow[] {
     });
   }
   return out.sort((a, b) => a.rank - b.rank || b.installCount - a.installCount);
+}
+
+/**
+ * Normalize the authenticated skills.sh API response. The API is the
+ * authoritative paginated source; HTML remains a deliberately marked
+ * best-effort fallback for environments without Vercel OIDC.
+ */
+export function parseSkillsShApi(payload: unknown, page = 0, perPage = 100): SkillsShRow[] {
+  const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
+  const raw = Array.isArray(body.skills) ? body.skills : Array.isArray(body.data) ? body.data : [];
+  return raw.flatMap((item, index) => {
+    if (!item || typeof item !== "object") return [];
+    const skill = item as Record<string, unknown>;
+    const id = String(skill.id ?? "");
+    const source = String(skill.source ?? "");
+    const installUrl = String(skill.installUrl ?? "");
+    const repoUrl = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source)
+      ? source
+      : installUrl.match(/github\.com\/([^/]+\/[^/#?]+)/i)?.[1] ?? "";
+    if (!repoUrl) return [];
+    const skillName = String(skill.name ?? skill.slug ?? id.split("/").at(-1) ?? "").trim();
+    const skillsShUrl = String(skill.url ?? (id ? `https://skills.sh/${id}` : ""));
+    if (!skillName || !skillsShUrl) return [];
+    const numeric = skill.installCount ?? skill.installs ?? skill.downloads ?? skill.install_count;
+    const installCount = typeof numeric === "number" ? numeric : parseCount(String(numeric ?? "0"));
+    const rankValue = typeof skill.rank === "number" ? skill.rank : page * perPage + index + 1;
+    return [{
+      rank: rankValue,
+      skillName: skillName.slice(0, 200),
+      repoUrl,
+      skillsShUrl,
+      installCount,
+      sourceId: id || undefined,
+    }];
+  });
+}
+
+export function selectSkillManifestPath(paths: string[], skillPath: string): string | null {
+  const normalized = skillPath.replace(/^\/+|\/+$/g, "");
+  const slug = normalized.split("/").filter(Boolean).at(-1)?.toLowerCase();
+  const manifests = paths.filter(path => /(^|\/)SKILL\.md$/i.test(path));
+  const direct = [...new Set([
+    `${normalized}/SKILL.md`,
+    `skills/${normalized}/SKILL.md`,
+    `${normalized}/skill.md`,
+    "SKILL.md",
+  ])];
+  const slugMatches = slug
+    ? manifests.filter(path => path.split("/").at(-2)?.toLowerCase() === slug)
+    : [];
+  const directMatch = direct.find(candidate => manifests.some(path => path.toLowerCase() === candidate.toLowerCase()));
+  if (directMatch) return manifests.find(path => path.toLowerCase() === directMatch.toLowerCase()) ?? directMatch;
+  return slugMatches.length === 1 ? slugMatches[0] : null;
 }
 
 export function scanSkillContent(content: string): string | null {
