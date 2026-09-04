@@ -19,11 +19,34 @@ import { getAddresses } from "@workspace/abi";
 import { logger } from "../lib/logger.js";
 import { indexConfirmedSkillMint } from "../services/mint-index.js";
 import { getMarketplaceTagVocabulary, syncMarketplaceTagVocabulary, TagVocabularyUnavailableError } from "../services/tag-vocabulary.js";
-import { canonicalGitHubSkillIdentity, hashSkillContent } from "../services/ranked-mint-filter.js";
+import {
+  canonicalGitHubSkillIdentity,
+  findDuplicateSkillSource,
+  hashSkillContent,
+} from "../services/skill-source-identity.js";
 
 const SKILL_NFT_ADDRESS = getAddresses(16661).SkillNFT.toLowerCase();
 
 const router = Router();
+
+async function getConfirmedSkillsForDuplicateCheck() {
+  return db
+    .select({
+      skillId: skillsTable.skillId,
+      tokenId: skillsTable.tokenId,
+      repoUrl: skillsTable.repoUrl,
+      manifestOwner: skillsTable.manifestOwner,
+      mintStatus: skillsTable.mintStatus,
+      meta: skillsTable.meta,
+    })
+    .from(skillsTable)
+    .where(
+      and(
+        inArray(skillsTable.mintStatus, ["minted", "claimed"]),
+        isNotNull(skillsTable.tokenId),
+      ),
+    );
+}
 
 // ── GitHub stars in-memory cache (1 hour TTL) ─────────────────────────────
 const githubStarsCache = new Map<string, { stars: number; fetchedAt: number }>();
@@ -149,6 +172,27 @@ router.get("/skills", async (req, res) => {
   );
 
   res.json({ skills });
+});
+
+// GET /api/skills/check-duplicate?repo=owner/repo/tree/ref/path
+// Uses the same canonical identity as prepare-mint, so branch and immutable
+// commit references cannot disagree between the preflight UI and final guard.
+router.get("/skills/check-duplicate", async (req, res) => {
+  const repo = typeof req.query.repo === "string" ? req.query.repo.trim() : "";
+  const canonicalIdentity = canonicalGitHubSkillIdentity(repo);
+  if (!repo || !canonicalIdentity) {
+    apiError(res, ErrorCode.INVALID_INPUT, "A valid GitHub Skill repository URL is required");
+    return;
+  }
+
+  try {
+    const confirmed = await getConfirmedSkillsForDuplicateCheck();
+    const duplicate = findDuplicateSkillSource(confirmed, repo);
+    res.json({ duplicate: duplicate ?? null, canonicalIdentity });
+  } catch (err) {
+    logger.error({ err, repo, canonicalIdentity }, "skill duplicate preflight failed");
+    apiError(res, ErrorCode.INTERNAL, "Database error during duplicate check");
+  }
 });
 
 // GET /api/skills/:id
@@ -350,34 +394,12 @@ router.post("/skills/prepare-mint", async (req, res) => {
   // Records that are stuck with mintStatus='minted' but token_id=NULL are
   // stale/failed mints — they must NOT block a fresh attempt.
   // A branch and an immutable commit are references, not identity. Compare the
-  // normalized owner/repository + Skill path, plus the raw content fingerprint.
+  // normalized owner/repository + Skill path. Different paths remain distinct
+  // even when their current SKILL.md contents happen to match.
   let existing: { skillId: string; tokenId: number | null; repoUrl: string } | undefined;
   try {
-    const confirmed = await db
-      .select({
-        skillId: skillsTable.skillId,
-        tokenId: skillsTable.tokenId,
-        repoUrl: skillsTable.repoUrl,
-        manifestOwner: skillsTable.manifestOwner,
-        meta: skillsTable.meta,
-      })
-      .from(skillsTable)
-      .where(
-        and(
-          inArray(skillsTable.mintStatus, ["minted", "claimed"]),
-          isNotNull(skillsTable.tokenId),
-        )
-      );
-    const requestedIdentity = canonicalGitHubSkillIdentity(normalizedRepoUrl);
-    existing = confirmed.find(skill => {
-      const storedIdentity = canonicalGitHubSkillIdentity(skill.repoUrl)
-        ?? canonicalGitHubSkillIdentity(skill.manifestOwner);
-      const storedContentSha = skill.meta?.contentSha256;
-      return Boolean(
-        (requestedIdentity && requestedIdentity === storedIdentity)
-        || (contentSha256 && typeof storedContentSha === "string" && contentSha256 === storedContentSha)
-      );
-    });
+    const confirmed = await getConfirmedSkillsForDuplicateCheck();
+    existing = findDuplicateSkillSource(confirmed, normalizedRepoUrl);
   } catch (err) {
     logger.error({ err, normalizedRepoUrl }, "prepare-mint: uniqueness check failed");
     apiError(res, ErrorCode.INTERNAL, "Database error during uniqueness check");
@@ -387,7 +409,7 @@ router.post("/skills/prepare-mint", async (req, res) => {
   if (existing) {
     apiError(res, ErrorCode.CONFLICT,
       `This Skill already has a minted NFT (skillId: ${existing.skillId}` +
-      (existing.tokenId != null ? `, token #${existing.tokenId}` : "") + "). Equivalent GitHub refs and identical SKILL.md content cannot be minted twice.",
+      (existing.tokenId != null ? `, token #${existing.tokenId}` : "") + "). Equivalent GitHub refs cannot be minted twice.",
     );
     return;
   }

@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useSelfMint, type MintPhase } from "@/hooks/use-self-mint";
 import { useAccount } from "wagmi";
 import { ConnectButton } from "@rainbow-me/rainbowkit";
-import { githubApi, skillsApi, type GitHubManifestResult, type DbSkill } from "@/lib/api";
+import { githubApi, skillsApi, type GitHubManifestResult, type DuplicateSkill } from "@/lib/api";
 import { useAuthMe } from "@/hooks/use-skills";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -104,7 +104,7 @@ export default function CreateSkill() {
   const [step, setStep]   = useState(0);
   const [fs, setFs]       = useState<FormState>(INITIAL_FS);
   const [gh, setGh]       = useState<GitHubState>(INITIAL_GH);
-  const [duplicate, setDuplicate] = useState<DbSkill | null>(null);
+  const [duplicate, setDuplicate] = useState<DuplicateSkill | null>(null);
   const activeRepoRequest = useRef<string | null>(null);
 
   // ── Restore draft after GitHub OAuth redirect ──────────────────────────────
@@ -194,15 +194,15 @@ export default function CreateSkill() {
     setDuplicate(null);
 
     try {
-      // Check for an existing registration AND fetch GitHub manifest in parallel
+      // Check the canonical Skill identity AND fetch its manifest in parallel.
       const [result, dupCheck] = await Promise.all([
         githubApi.fetchSkillManifest(repo),
-        skillsApi.list({ repo }).catch(() => ({ skills: [] as DbSkill[] })),
+        skillsApi.checkDuplicate(repo),
       ]);
       if (activeRepoRequest.current !== repo) return;
 
       // If this repo is already registered, surface the existing skill immediately
-      const existing = dupCheck.skills[0] ?? null;
+      const existing = dupCheck.duplicate;
       setDuplicate(existing);
 
       setGh({

@@ -165,6 +165,11 @@ export interface ConfirmMintResponse {
   onChainOwner: string;
 }
 
+export type DuplicateSkill = Pick<
+  DbSkill,
+  "skillId" | "tokenId" | "repoUrl" | "mintStatus" | "meta"
+>;
+
 export const skillsApi = {
   list: (params?: { status?: MintStatus; owner?: string; repo?: string; tag?: string }) =>
     apiFetch<{ skills: DbSkill[] }>(
@@ -173,6 +178,11 @@ export const skillsApi = {
 
   get: (id: string) =>
     apiFetch<{ skill: DbSkill; onChain: OnChainSkillData | null }>(`/skills/${id}`),
+
+  checkDuplicate: (repo: string) =>
+    apiFetch<{ duplicate: DuplicateSkill | null; canonicalIdentity: string }>(
+      `/skills/check-duplicate?repo=${encodeURIComponent(repo)}`
+    ),
 
   getBundles: (id: string) =>
     apiFetch<{ bundles: (DbBundle & { skillCount: number })[] }>(`/skills/${id}/bundles`),
