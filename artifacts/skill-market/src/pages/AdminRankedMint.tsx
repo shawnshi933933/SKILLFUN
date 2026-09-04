@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import {
-  AlertTriangle, Beaker, CheckCircle2, Download, Eye, EyeOff, Loader2, Pause, Play, RefreshCw, Server, Terminal
+  AlertTriangle, Ban, Beaker, CheckCircle2, Download, Eye, EyeOff, Loader2, Pause, Play, RefreshCw, Server, Terminal
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -249,6 +249,27 @@ export default function AdminRankedMint() {
       void loadOverview();
     } catch (err) {
       toast({ title: "Candidate retry failed", description: String(err), variant: "destructive" });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const handleFutureExclusion = async (
+    candidate: RankedMintRunDetail["candidates"][number],
+    excluded: boolean,
+  ) => {
+    if (!selectedRunId) return;
+    if (excluded && !window.confirm(
+      `Ignore this exact Skill in future Runs?\n\n${candidate.sourceIdentity}\n\nThis can be undone from this row.`,
+    )) return;
+    const actionKey = `exclude:${candidate.id}`;
+    try {
+      setActionLoading(actionKey);
+      const data = await rankedMintApi.setCandidateFutureExclusion(selectedRunId, candidate.id, excluded);
+      setRunDetail(data.run);
+      toast({ title: excluded ? "Candidate ignored in future Runs" : "Candidate allowed in future Runs" });
+    } catch (err) {
+      toast({ title: "Could not update future Run setting", description: String(err), variant: "destructive" });
     } finally {
       setActionLoading(null);
     }
@@ -568,6 +589,29 @@ export default function AdminRankedMint() {
                                 {actionLoading === c.id ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
                                 Recheck
                               </Button>
+                            )}
+                            {((c.status === "skipped" || c.status === "failed") || c.excludeFutureRuns) && (
+                              <div className="mt-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className={`h-6 px-2 text-[10px] ${c.excludeFutureRuns ? "text-amber-700" : "text-muted-foreground"}`}
+                                  disabled={actionLoading === `exclude:${c.id}`}
+                                  onClick={() => void handleFutureExclusion(c, !c.excludeFutureRuns)}
+                                  title={c.excludeFutureRuns ? "Allow this exact Skill in later Runs" : "Skip this exact Skill in later Runs"}
+                                >
+                                  {actionLoading === `exclude:${c.id}` ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Ban className="mr-1 h-3 w-3" />}
+                                  {c.excludeFutureRuns ? "Ignored · Undo" : "Ignore future"}
+                                </Button>
+                              </div>
+                            )}
+                            {c.excludeFutureRuns && (
+                              <div className="mt-1 text-[10px] font-semibold text-amber-700" title={c.sourceIdentity}>
+                                Excluded from future Runs
+                                {c.excludedAt && ` · ${new Date(c.excludedAt).toLocaleString()}`}
+                                {c.excludedBy && ` · ${short(c.excludedBy)}`}
+                              </div>
                             )}
                           </td>
                           <td className="px-5 py-3">

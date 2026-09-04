@@ -25,6 +25,7 @@ import {
   filterRankedRows,
   hashSkillContent,
   matchesFrozenSkillContent,
+  rankedCandidateExclusionIdentity,
   rankedCandidateSource,
 } from "./ranked-mint-filter.js";
 import {
@@ -81,6 +82,7 @@ async function getImportedSourceRecords() {
       sourceIdentity: rankedMintCandidatesTable.sourceIdentity,
       skillPath: rankedMintCandidatesTable.skillPath,
       status: rankedMintCandidatesTable.status,
+      excludeFutureRuns: rankedMintCandidatesTable.excludeFutureRuns,
     }).from(rankedMintCandidatesTable),
   ]);
   return [...skills, ...candidates];
@@ -747,6 +749,62 @@ export async function retryRankedMintCandidate(runId: string, candidateId: strin
   await stageCandidate({ ...candidate, status: "discovered", reason: null, license: null, licenseUrl: null });
   return getRankedMintDetail(runId);
 }
+export async function setRankedMintCandidateFutureExclusion(input: {
+  runId: string;
+  candidateId: string;
+  excluded: boolean;
+  excludedBy: string;
+}) {
+  const [candidate] = await db.select().from(rankedMintCandidatesTable)
+    .where(and(
+      eq(rankedMintCandidatesTable.id, input.candidateId),
+      eq(rankedMintCandidatesTable.runId, input.runId),
+    )).limit(1);
+  if (!candidate) throw new Error("Ranked mint candidate not found");
+  if (input.excluded && !["failed", "skipped"].includes(candidate.status)) {
+    throw new Error(`Cannot exclude ${candidate.status} candidate from future Runs`);
+  }
+  const identity = rankedCandidateExclusionIdentity(candidate);
+  if (input.excluded && !identity) {
+    throw new Error("Cannot exclude a candidate without an exact Skill path");
+  }
+  const [updated] = input.excluded
+    ? await db.update(rankedMintCandidatesTable).set({
+      excludeFutureRuns: true,
+      excludedAt: new Date(),
+      excludedBy: input.excludedBy.toLowerCase(),
+      updatedAt: new Date(),
+    }).where(and(
+      eq(rankedMintCandidatesTable.id, input.candidateId),
+      eq(rankedMintCandidatesTable.runId, input.runId),
+      inArray(rankedMintCandidatesTable.status, ["failed", "skipped"]),
+      eq(rankedMintCandidatesTable.excludeFutureRuns, false),
+    )).returning({ id: rankedMintCandidatesTable.id })
+    : await db.update(rankedMintCandidatesTable).set({
+      excludeFutureRuns: false,
+      excludedAt: null,
+      excludedBy: null,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(rankedMintCandidatesTable.id, input.candidateId),
+      eq(rankedMintCandidatesTable.runId, input.runId),
+      eq(rankedMintCandidatesTable.excludeFutureRuns, true),
+    )).returning({ id: rankedMintCandidatesTable.id });
+  if (!updated) {
+    throw new RankedMintActionConflictError(
+      input.excluded
+        ? "Candidate is no longer eligible for future Run exclusion"
+        : "Candidate is not currently excluded from future Runs",
+    );
+  }
+  await addEvent(
+    input.runId,
+    input.excluded ? "future_runs_excluded" : "future_runs_allowed",
+    `${identity ?? candidate.sourceIdentity}; by ${input.excludedBy.toLowerCase()}`,
+    input.candidateId,
+  );
+  return getRankedMintDetail(input.runId);
+}
 export async function rankedMintReport(runId: string) {
   const [run, candidates, events] = await Promise.all([getRun(runId), db.select().from(rankedMintCandidatesTable).where(eq(rankedMintCandidatesTable.runId, runId)).orderBy(asc(rankedMintCandidatesTable.rank)), db.select().from(rankedMintEventsTable).where(eq(rankedMintEventsTable.runId, runId)).orderBy(asc(rankedMintEventsTable.createdAt))]);
   return { run, candidates, events };
@@ -779,6 +837,10 @@ export async function getRankedMintDetail(runId: string) {
       licenseUrl: c.licenseUrl ?? undefined,
       status: c.status, reason: c.reason ?? undefined, aiStatus: c.aiStatus,
       tokenId: c.tokenId ?? undefined, txHash: c.txHash ?? undefined,
+      sourceIdentity: rankedCandidateExclusionIdentity(c) ?? c.sourceIdentity,
+      excludeFutureRuns: c.excludeFutureRuns,
+      excludedAt: c.excludedAt?.toISOString(),
+      excludedBy: c.excludedBy ?? undefined,
     })),
     events: report.events.map(e => ({ at: e.createdAt.toISOString(), label: e.label, detail: e.detail ?? undefined })),
   };

@@ -26,6 +26,7 @@ import {
   createRankedMintRun, dryRunRankedMint, executeRankedMint, pauseRankedMint,
   failRankedMintRun, getRankedMintDetail, getRankedMintOverview, rankedMintReport,
   RankedMintActionConflictError, reconcileRankedMintRun, retryRankedMintCandidate, retryRankedMintRun,
+  setRankedMintCandidateFutureExclusion,
 } from "../services/ranked-mint.js";
 
 const router = Router();
@@ -156,6 +157,21 @@ router.post("/admin/ranked-mint/runs/:id/candidates/:candidateId/retry", rankedM
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   try { res.status(202).json({ run: await retryRankedMintCandidate(req.params.id as string, req.params.candidateId as string) }); } catch (e) { apiError(res, ErrorCode.CONFLICT, (e as Error).message); }
 });
+router.patch("/admin/ranked-mint/runs/:id/candidates/:candidateId/future-exclusion", rankedMintSessionMiddleware, async (req, res) => {
+  if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
+  try {
+    const excluded = (req.body as { excluded?: unknown }).excluded;
+    if (typeof excluded !== "boolean") return void apiError(res, ErrorCode.INVALID_INPUT, "excluded must be a boolean");
+    res.json({ run: await setRankedMintCandidateFutureExclusion({
+      runId: req.params.id as string,
+      candidateId: req.params.candidateId as string,
+      excluded,
+      excludedBy: req.walletAddress!,
+    }) });
+  } catch (e) {
+    apiError(res, ErrorCode.CONFLICT, (e as Error).message);
+  }
+});
 router.post("/admin/ranked-mint/runs/:id/retry", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
@@ -168,7 +184,7 @@ router.get("/admin/ranked-mint/runs/:id/report", rankedMintSessionMiddleware, as
     const report = await rankedMintReport(req.params.id as string);
     if (req.query.format === "csv") {
       const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, "\"\"")}"`;
-      res.type("text/csv").send(["rank,name,repo,status,reason,tokenId,txHash,spendWei", ...report.candidates.map(c => [c.rank,c.skillName,c.repoUrl,c.status,c.reason,c.tokenId,c.txHash,c.spendWei].map(q).join(","))].join("\n"));
+      res.type("text/csv").send(["rank,name,repo,status,reason,excludedFromFutureRuns,excludedAt,excludedBy,tokenId,txHash,spendWei", ...report.candidates.map(c => [c.rank,c.skillName,c.repoUrl,c.status,c.reason,c.excludeFutureRuns,c.excludedAt?.toISOString(),c.excludedBy,c.tokenId,c.txHash,c.spendWei].map(q).join(","))].join("\n"));
     } else res.json(report);
   } catch (e) { apiError(res, ErrorCode.NOT_FOUND, (e as Error).message); }
 });

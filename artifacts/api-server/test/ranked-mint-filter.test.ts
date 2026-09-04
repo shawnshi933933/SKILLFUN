@@ -86,6 +86,63 @@ test("does not collapse a new explicit path onto an imported path with the same 
   assert.equal(result.excluded, 0);
 });
 
+test("excludes a marked failed candidate from future runs without excluding sibling paths", () => {
+  const index = buildImportedSourceIndex([{
+    sourceIdentity: "owner/repo:skills/one",
+    skillPath: "skills/one",
+    status: "failed",
+    excludeFutureRuns: true,
+  }]);
+  const result = filterRankedRows([
+    { ...row(1, "owner/repo", "one"), skillsShUrl: "https://skills.sh/owner/repo/skills/one" },
+    { ...row(2, "owner/repo", "two"), skillsShUrl: "https://skills.sh/owner/repo/skills/two" },
+  ], 2, index);
+  assert.deepEqual(result.rows.map(candidate => candidate.skillName), ["two"]);
+  assert.equal(result.excluded, 1);
+});
+
+test("does not use slug inference for an exact future-run exclusion", () => {
+  const index = buildImportedSourceIndex([{
+    sourceIdentity: "owner/repo:skills/security/check",
+    status: "failed",
+    excludeFutureRuns: true,
+  }]);
+  const unresolved = row(1, "owner/repo", "check");
+  const exact = {
+    ...row(2, "owner/repo", "check"),
+    skillsShUrl: "https://skills.sh/owner/repo/skills/security/check",
+  };
+  assert.deepEqual(
+    filterRankedRows([unresolved, exact], 2, index).rows.map(candidate => candidate.rank),
+    [1],
+  );
+});
+
+test("does not exclude an unmarked failed candidate from future runs", () => {
+  const index = buildImportedSourceIndex([{
+    sourceIdentity: "owner/repo:skills/one",
+    status: "failed",
+    excludeFutureRuns: false,
+  }]);
+  assert.equal(filterRankedRows([
+    { ...row(1, "owner/repo", "one"), skillsShUrl: "https://skills.sh/owner/repo/skills/one" },
+  ], 1, index).rows.length, 1);
+});
+
+test("does not turn an ambiguous marked failure into a repository-wide exclusion", () => {
+  const index = buildImportedSourceIndex([{
+    repoUrl: "owner/repo",
+    sourceIdentity: "owner/repo:",
+    skillPath: "",
+    status: "failed",
+    excludeFutureRuns: true,
+  }]);
+  assert.equal(filterRankedRows([
+    row(1, "owner/repo", "one"),
+    row(2, "owner/repo", "two"),
+  ], 2, index).rows.length, 2);
+});
+
 test("deduplicates rows across independently fetched pages", () => {
   const index = buildImportedSourceIndex([]);
   const seen = new Set<string>();

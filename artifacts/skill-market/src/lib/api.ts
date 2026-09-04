@@ -776,6 +776,10 @@ export interface RankedMintCandidate {
   aiStatus: string;
   tokenId?: number;
   txHash?: string;
+  sourceIdentity: string;
+  excludeFutureRuns: boolean;
+  excludedAt?: string;
+  excludedBy?: string;
 }
 
 export interface RankedMintEvent {
@@ -848,6 +852,11 @@ export const rankedMintApi = {
   retryCandidate: (id: string, candidateId: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/candidates/${candidateId}/retry`, {
       method: "POST",
+    }),
+  setCandidateFutureExclusion: (id: string, candidateId: string, excluded: boolean) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/candidates/${candidateId}/future-exclusion`, {
+      method: "PATCH",
+      body: JSON.stringify({ excluded }),
     }),
   downloadReport: async (id: string) => {
     const res = await fetch(`${API_BASE}/admin/ranked-mint/runs/${id}/report?format=csv`, {
