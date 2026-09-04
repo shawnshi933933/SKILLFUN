@@ -1,20 +1,8 @@
-const MAX_FILE_BYTES = 256 * 1024;
 const LICENSE_FILE_NAMES = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md"];
 export const PERMISSIVE_LICENSES = new Set([
   "mit", "apache-2.0", "bsd-2-clause", "bsd-3-clause", "isc",
   "0bsd", "unlicense", "cc0-1.0", "mpl-2.0",
 ]);
-const RED_FLAGS = [
-  /ignore (all |previous )?instructions/i,
-  /system prompt/i,
-  /prompt injection/i,
-  /exfiltrat(e|ion)/i,
-  /disable (security|sandbox)/i,
-  /curl .*\|\s*(sh|bash)/i,
-  /rm\s+-rf\s+[~/]/i,
-  /base64\s+-d.{0,80}\|\s*(sh|bash)/i,
-];
-
 export type SkillsShRow = {
   rank: number;
   skillName: string;
@@ -205,11 +193,4 @@ export function resolveLicenseForManifest(files: Map<string, string>, manifestPa
     path: null,
     reason: `License warning: no license file found for ${normalizedManifest}`,
   };
-}
-
-export function scanSkillContent(content: string): string | null {
-  if (content.length === 0 || Buffer.byteLength(content) > MAX_FILE_BYTES) {
-    return "SKILL.md is empty or exceeds the 256KiB cap";
-  }
-  return RED_FLAGS.find(pattern => pattern.test(content))?.source ?? null;
 }

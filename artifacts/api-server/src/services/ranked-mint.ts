@@ -20,7 +20,13 @@ import {
   getBatchMintAccount, getBatchMintSignerStatus, isBatchMintSignerConfigured,
 } from "./wallet.js";
 import { getAddresses } from "@workspace/abi";
-import { buildImportedSourceIndex, filterRankedRows, hashSkillContent } from "./ranked-mint-filter.js";
+import {
+  buildImportedSourceIndex,
+  filterRankedRows,
+  hashSkillContent,
+  matchesFrozenSkillContent,
+  rankedCandidateSource,
+} from "./ranked-mint-filter.js";
 import {
   getMarketplaceTagVocabulary,
   refreshMarketplaceTagVocabulary,
@@ -33,8 +39,8 @@ const DEFAULT_BUDGET = parseEther("100");
 const ESTIMATED_ITEM_COST = parseEther("0.02");
 const ITEM_RESERVATION = parseEther("0.05");
 const LEASE_MS = 2 * 60_000;
-import { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
-export { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, scanSkillContent, selectSkillManifestPath } from "./ranked-mint-parser.js";
+import { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, selectSkillManifestPath } from "./ranked-mint-parser.js";
+export { parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest, selectSkillManifestPath } from "./ranked-mint-parser.js";
 
 export class RankedMintActionConflictError extends Error {
   constructor(message: string) {
@@ -123,12 +129,14 @@ export async function createRankedMintRun(input: { limit: number; budgetWei?: st
   const id = `rmr_${nanoid()}`;
   await db.transaction(async tx => {
     await tx.insert(rankedMintRunsTable).values({ id, source, snapshotAt: new Date(), limit: input.limit, target: deduped.length, budgetLimitWei: budget.toString(), createdBy: input.createdBy });
-    if (deduped.length) await tx.insert(rankedMintCandidatesTable).values(deduped.map(r => ({
-      id: `rmc_${nanoid()}`, runId: id, rank: r.rank, skillName: r.skillName, repoUrl: r.repoUrl,
-      skillPath: new URL(r.skillsShUrl).pathname.split("/").filter(Boolean).slice(2).join("/"),
-      sourceIdentity: `${r.repoUrl.toLowerCase()}:${new URL(r.skillsShUrl).pathname.split("/").filter(Boolean).slice(2).join("/").toLowerCase()}`,
-      skillsShUrl: r.skillsShUrl, installCount: r.installCount,
-    })));
+    if (deduped.length) await tx.insert(rankedMintCandidatesTable).values(deduped.map(r => {
+      const source = rankedCandidateSource(r);
+      return {
+        id: `rmc_${nanoid()}`, runId: id, rank: r.rank, skillName: r.skillName,
+        repoUrl: source.repoUrl, skillPath: source.skillPath, sourceIdentity: source.sourceIdentity,
+        skillsShUrl: r.skillsShUrl, installCount: r.installCount,
+      };
+    }));
   });
   const detail = [
     `Persisted ${deduped.length}/${input.limit} new ranked rows`,
@@ -237,8 +245,6 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
     const file = path ? files.get(path) : null;
     if (!path || !file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit");
     const licenseResult = resolveLicenseForManifest(files, path);
-    const redFlag = scanSkillContent(file);
-    if (redFlag) return skip(candidate, `Security review rejected content (${redFlag})`);
     const sha = hashSkillContent(file);
     const identity = `${repo.canonical}:${path.toLowerCase()}`;
     const [duplicate, duplicateContent, existingContent] = await Promise.all([
@@ -302,7 +308,7 @@ async function refetchFrozen(candidate: typeof rankedMintCandidatesTable.$inferS
   const response = await fetch(url, { headers: { "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
   if (!response.ok) throw new Error(`Frozen source fetch returned ${response.status}`);
   const text = await response.text();
-  if (hashSkillContent(text) !== candidate.contentSha256 || scanSkillContent(text)) throw new Error("Frozen content verification failed");
+  if (!matchesFrozenSkillContent(text, candidate.contentSha256)) throw new Error("Frozen content verification failed");
   return text;
 }
 

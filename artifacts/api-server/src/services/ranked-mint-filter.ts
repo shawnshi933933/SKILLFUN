@@ -34,6 +34,24 @@ export function skillsShPathHint(skillsShUrl: string): string {
   }
 }
 
+export function rankedCandidateSource(row: SkillsShRow): {
+  repoUrl: string;
+  skillPath: string;
+  sourceIdentity: string;
+} {
+  const repo = parseGitHubSource(row.repoUrl)?.repo ?? row.repoUrl.toLowerCase();
+  const skillPath = normalizeSkillPath(skillsShPathHint(row.skillsShUrl));
+  return {
+    repoUrl: skillPath ? `${repo}/tree/HEAD/${skillPath}` : row.repoUrl,
+    skillPath,
+    sourceIdentity: `${repo}:${skillPath}`,
+  };
+}
+
+export function matchesFrozenSkillContent(content: string, expectedSha256: string): boolean {
+  return hashSkillContent(content) === expectedSha256;
+}
+
 function addPath(index: ImportedSourceIndex, repo: string | null, path: string | null | undefined): void {
   if (!repo || !path) return;
   const normalized = normalizeSkillPath(path);

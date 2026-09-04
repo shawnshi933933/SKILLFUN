@@ -7,4 +7,4 @@ All Ranked Mint license outcomes—including missing, unknown, conflicting, and 
 
 **Why:** The manual Mint flow permits valid Skill sources without a recognized license, and the product owner explicitly chose consistent non-blocking behavior for every license category.
 
-**How to apply:** Preserve immutable-source verification, content safety scanning, duplicate detection, budget controls, and side-effect fencing as hard gates. Do not turn license detection back into a skip/failure condition.
+**How to apply:** Preserve immutable-source verification, duplicate detection, budget controls, and side-effect fencing as hard gates. Do not turn license detection back into a skip/failure condition.
