@@ -25,7 +25,7 @@ import {
 import {
   createRankedMintRun, dryRunRankedMint, executeRankedMint, pauseRankedMint,
   failRankedMintRun, getRankedMintDetail, getRankedMintOverview, rankedMintReport,
-  RankedMintActionConflictError, retryRankedMintCandidate, retryRankedMintRun,
+  RankedMintActionConflictError, reconcileRankedMintRun, retryRankedMintCandidate, retryRankedMintRun,
 } from "../services/ranked-mint.js";
 
 const router = Router();
@@ -131,10 +131,21 @@ router.post("/admin/ranked-mint/runs/:id/start", rankedMintSessionMiddleware, as
 router.post("/admin/ranked-mint/runs/:id/continue", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
-  const batchSize = Number((req.body as any)?.batchSize ?? 100);
+  const batchSize = Number((req.body as any)?.batchSize ?? 10);
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) {
+    return void apiError(res, ErrorCode.INVALID_INPUT, "batchSize must be an integer from 1 through 100");
+  }
   void executeRankedMint(runId, "continue", batchSize)
     .catch(err => recordRankedWorkerFailure(runId, err, "continuation"));
   res.status(202).json({ run: await waitForRankedRunTransition(runId, "paused") });
+});
+router.post("/admin/ranked-mint/runs/:id/reconcile", rankedMintSessionMiddleware, async (req, res) => {
+  if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
+  try {
+    res.json({ run: await reconcileRankedMintRun(req.params.id as string) });
+  } catch (e) {
+    apiError(res, e instanceof RankedMintActionConflictError ? ErrorCode.CONFLICT : ErrorCode.RPC_ERROR, (e as Error).message);
+  }
 });
 router.post("/admin/ranked-mint/runs/:id/pause", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");

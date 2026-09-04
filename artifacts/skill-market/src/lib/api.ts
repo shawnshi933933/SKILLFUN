@@ -745,6 +745,8 @@ export interface RankedMintRunSummary {
   batchSize: number;
   budgetLimitW0G: string;
   spentW0G: string;
+  reservedW0G: string;
+  remainingW0G: string;
   error?: string;
   createdAt: string;
   updatedAt: string;
@@ -789,6 +791,11 @@ export interface RankedMintOverview {
     spentW0G: string;
     remainingW0G: string;
   };
+  execution: {
+    enabled: boolean;
+    environment: "production" | "development";
+    detail: string;
+  };
 }
 
 export const rankedMintApi = {
@@ -817,12 +824,17 @@ export const rankedMintApi = {
     }),
   startRun: (id: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/start`, { method: "POST" }),
-  continueRun: (id: string) =>
-    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/continue`, { method: "POST" }),
+  continueRun: (id: string, batchSize = 10) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/continue`, {
+      method: "POST",
+      body: JSON.stringify({ batchSize }),
+    }),
   pauseRun: (id: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/pause`, { method: "POST" }),
   retryRun: (id: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/retry`, { method: "POST" }),
+  reconcileRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/reconcile`, { method: "POST" }),
   retryCandidate: (id: string, candidateId: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/candidates/${candidateId}/retry`, {
       method: "POST",

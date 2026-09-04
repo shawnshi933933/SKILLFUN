@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount } from "wagmi";
 import {
-  Activity, Beaker, CheckCircle2, Download, Eye, EyeOff, Loader2, Pause, Play, RefreshCw, Server, Terminal
+  AlertTriangle, Beaker, CheckCircle2, Download, Eye, EyeOff, Loader2, Pause, Play, RefreshCw, Server, Terminal
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -101,6 +101,7 @@ export default function AdminRankedMint() {
   const [newRunOpen, setNewRunOpen] = useState(false);
   const [newLimit, setNewLimit] = useState<number>(10);
   const [newBudget, setNewBudget] = useState<string>("100");
+  const [batchSize, setBatchSize] = useState<number>(10);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(false);
@@ -203,11 +204,13 @@ export default function AdminRankedMint() {
     }
   };
 
-  const handleAction = async (action: "dryRun" | "startRun" | "continueRun" | "pauseRun" | "retryRun") => {
+  const handleAction = async (action: "dryRun" | "startSample" | "continueRun" | "pauseRun" | "retryRun" | "reconcileRun") => {
     if (!selectedRunId) return;
     try {
       setActionLoading(action);
-      const data = await rankedMintApi[action](selectedRunId);
+      const data = action === "continueRun"
+        ? await rankedMintApi.continueRun(selectedRunId, batchSize)
+        : await rankedMintApi[action](selectedRunId);
       setRunDetail(data.run);
       toast({ title: "Action executed" });
       loadOverview();
@@ -305,6 +308,13 @@ export default function AdminRankedMint() {
           </div>
         </div>
       </div>
+
+      {!overview.execution.enabled && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div><strong>Dry Run only.</strong> {overview.execution.detail}</div>
+        </div>
+      )}
 
       <div className="flex flex-col lg:flex-row gap-6 h-[700px]">
         {/* Sidebar */}
@@ -412,14 +422,25 @@ export default function AdminRankedMint() {
                     </Button>
                   )}
                   {runDetail.status === "ready" && (
-                    <Button onClick={() => handleAction("startRun")} disabled={!!actionLoading} size="sm" className="shadow-sm">
-                      {actionLoading === "startRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Activity className="w-4 h-4 mr-2"/>} Start Batch
+                    <Button onClick={() => handleAction("startSample")} disabled={!!actionLoading || !overview.execution.enabled} size="sm" className="shadow-sm">
+                      {actionLoading === "startSample" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Beaker className="w-4 h-4 mr-2"/>} Mint 1 Sample
                     </Button>
                   )}
                   {runDetail.status === "paused" && (
-                    <Button onClick={() => handleAction("continueRun")} disabled={!!actionLoading} size="sm" className="shadow-sm">
+                    <>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={batchSize}
+                      onChange={event => setBatchSize(Math.max(1, Math.min(100, Number(event.target.value) || 1)))}
+                      className="h-9 w-20 font-mono"
+                      aria-label="Batch size"
+                    />
+                    <Button onClick={() => handleAction("continueRun")} disabled={!!actionLoading || !overview.execution.enabled} size="sm" className="shadow-sm">
                       {actionLoading === "continueRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2 fill-current"/>} Continue
                     </Button>
+                    </>
                   )}
                   {runDetail.status === "running" && (
                     <Button onClick={() => handleAction("pauseRun")} disabled={!!actionLoading} size="sm" variant="outline" className="bg-background">
@@ -429,6 +450,11 @@ export default function AdminRankedMint() {
                   {runDetail.status === "failed" && (
                     <Button onClick={() => handleAction("retryRun")} disabled={!!actionLoading} size="sm" variant="outline" className="bg-background">
                       {actionLoading === "retryRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2"/>} Retry
+                    </Button>
+                  )}
+                  {["paused", "failed", "ready"].includes(runDetail.status) && (
+                    <Button onClick={() => handleAction("reconcileRun")} disabled={!!actionLoading} size="sm" variant="outline" className="bg-background">
+                      {actionLoading === "reconcileRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2"/>} Reconcile
                     </Button>
                   )}
                   
@@ -444,7 +470,7 @@ export default function AdminRankedMint() {
               </div>
 
               {/* Stats Row */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-5 border-b bg-background">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4 p-5 border-b bg-background">
                 <div>
                   <p className="text-muted-foreground text-xs uppercase tracking-wider font-semibold mb-2">Progress</p>
                   <p className="font-semibold text-xl tabular-nums">
@@ -454,6 +480,12 @@ export default function AdminRankedMint() {
                   {runDetail.target !== runDetail.limit && (
                     <p className="mt-1 text-[10px] text-muted-foreground">{runDetail.target} new candidates from {runDetail.limit} requested</p>
                   )}
+                </div>
+                <div>
+                  <p className="text-muted-foreground text-xs uppercase tracking-wider font-semibold mb-2">Reserved / Remaining</p>
+                  <p className="font-semibold text-lg tabular-nums">
+                    {formatW0G(runDetail.reservedW0G)} <span className="text-muted-foreground text-xs font-medium">/ {formatW0G(runDetail.remainingW0G)}</span>
+                  </p>
                 </div>
                 <div>
                   <p className="text-muted-foreground text-xs uppercase tracking-wider font-semibold mb-2">Staged</p>
@@ -515,7 +547,10 @@ export default function AdminRankedMint() {
                           </td>
                           <td className="px-5 py-3">
                             <StatusBadge status={c.status} className="mb-1 block w-fit shadow-sm" />
-                            {c.reason && <div className="text-[10px] text-destructive/80 font-medium max-w-[180px] truncate" title={c.reason}>{c.reason}</div>}
+                            {c.reason && <div className={`text-[10px] font-medium max-w-[220px] ${["uploading", "minting"].includes(c.status) ? "text-amber-600" : "text-destructive/80"}`} title={c.reason}>{c.reason}</div>}
+                            {["uploading", "minting"].includes(c.status) && (
+                              <div className="mt-1 text-[10px] font-semibold text-amber-600">Awaiting reconciliation — do not retry</div>
+                            )}
                             {(c.status === "skipped" || c.status === "failed") && (
                               <Button
                                 type="button"

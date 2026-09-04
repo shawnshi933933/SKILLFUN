@@ -26,6 +26,7 @@ import {
   refreshMarketplaceTagVocabulary,
   TagVocabularyUnavailableError,
 } from "./tag-vocabulary.js";
+import { rankedMintExecutionStatus } from "./ranked-mint-execution.js";
 
 const SOURCE = "https://skills.sh/";
 const DEFAULT_BUDGET = parseEther("100");
@@ -39,6 +40,17 @@ export class RankedMintActionConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "RankedMintActionConflictError";
+  }
+}
+
+export function getRankedMintExecutionStatus() {
+  return rankedMintExecutionStatus(process.env.NODE_ENV);
+}
+
+function assertRankedMintLiveExecutionEnabled() {
+  const status = getRankedMintExecutionStatus();
+  if (!status.enabled) {
+    throw new Error(status.detail);
   }
 }
 
@@ -131,8 +143,14 @@ export async function createRankedMintRun(input: { limit: number; budgetWei?: st
 
 export async function failRankedMintRun(runId: string, error: unknown) {
   const detail = error instanceof Error ? error.message : String(error);
-  await db.update(rankedMintRunsTable).set({ status: "failed", error: detail.slice(0, 1000), updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
-  await addEvent(runId, "run_failed", detail.slice(0, 1000));
+  const [failed] = await db.update(rankedMintRunsTable)
+    .set({ status: "failed", error: detail.slice(0, 1000), workerId: null, leaseUntil: null, updatedAt: new Date() })
+    .where(and(
+      eq(rankedMintRunsTable.id, runId),
+      ne(rankedMintRunsTable.status, "running"),
+    ))
+    .returning({ id: rankedMintRunsTable.id });
+  if (failed) await addEvent(runId, "run_failed", detail.slice(0, 1000));
 }
 
 type RepoSnapshot = {
@@ -287,21 +305,40 @@ async function refetchFrozen(candidate: typeof rankedMintCandidatesTable.$inferS
   return text;
 }
 
-async function claimNextCandidate(runId: string) {
+async function reserveAndClaimNextCandidate(runId: string, workerId: string) {
   const result = await db.execute(sql`
-    UPDATE ranked_mint_candidates
-    SET status = CASE WHEN skill_uri IS NULL THEN 'uploading'::ranked_mint_candidate_status
-                      ELSE 'minting'::ranked_mint_candidate_status END,
-        updated_at = now()
-    WHERE id = (
+    WITH next_candidate AS (
       SELECT id FROM ranked_mint_candidates
-      WHERE run_id = ${runId} AND status = 'staged'
+      WHERE run_id = ${runId}
+        AND status = 'staged'
       ORDER BY rank
       FOR UPDATE SKIP LOCKED
       LIMIT 1
+    ),
+    reservation AS (
+      UPDATE ranked_mint_runs
+      SET reserved_wei = ((reserved_wei::numeric + ${ITEM_RESERVATION.toString()}::numeric))::text,
+          updated_at = now()
+      WHERE id = ${runId}
+        AND status = 'running'
+        AND worker_id = ${workerId}
+        AND lease_until > now()
+        AND EXISTS (SELECT 1 FROM next_candidate)
+        AND (spent_wei::numeric + reserved_wei::numeric + ${ITEM_RESERVATION.toString()}::numeric)
+            <= budget_limit_wei::numeric
+      RETURNING id
+    ),
+    claimed AS (
+      UPDATE ranked_mint_candidates
+      SET status = CASE WHEN skill_uri IS NULL THEN 'uploading'::ranked_mint_candidate_status
+                        ELSE 'minting'::ranked_mint_candidate_status END,
+          updated_at = now()
+      WHERE id = (SELECT id FROM next_candidate)
+        AND status = 'staged'
+        AND EXISTS (SELECT 1 FROM reservation)
+      RETURNING id
     )
-    AND status = 'staged'
-    RETURNING id
+    SELECT id FROM claimed
   `);
   const id = (result as unknown as { rows?: Array<{ id: string }> }).rows?.[0]?.id;
   if (!id) return null;
@@ -310,7 +347,111 @@ async function claimNextCandidate(runId: string) {
   return candidate ?? null;
 }
 
+async function workerOwnsRun(runId: string, workerId: string): Promise<boolean> {
+  const result = await db.execute(sql`
+    SELECT 1
+    FROM ranked_mint_runs
+    WHERE id = ${runId}
+      AND status = 'running'
+      AND worker_id = ${workerId}
+      AND lease_until > now()
+    LIMIT 1
+  `);
+  return Boolean((result as unknown as { rows?: unknown[] }).rows?.length);
+}
+
+async function releaseUnstartedCandidate(
+  runId: string,
+  candidateId: string,
+  expectedStatus: "uploading" | "minting",
+) {
+  await db.execute(sql`
+    WITH released AS (
+      UPDATE ranked_mint_candidates
+      SET status = 'staged', reason = NULL, updated_at = now()
+      WHERE id = ${candidateId}
+        AND run_id = ${runId}
+        AND status = ${expectedStatus}::ranked_mint_candidate_status
+        AND tx_hash IS NULL
+      RETURNING id
+    )
+    UPDATE ranked_mint_runs
+    SET reserved_wei = GREATEST(0, reserved_wei::numeric - ${ITEM_RESERVATION.toString()}::numeric)::text,
+        updated_at = now()
+    WHERE id = ${runId}
+      AND EXISTS (SELECT 1 FROM released)
+  `);
+}
+
+async function settleUploadedCandidateForResume(runId: string, candidateId: string) {
+  await db.execute(sql`
+    WITH uploaded AS (
+      SELECT id, spend_wei
+      FROM ranked_mint_candidates
+      WHERE id = ${candidateId}
+        AND run_id = ${runId}
+        AND status = 'minting'
+        AND tx_hash IS NULL
+        AND skill_uri IS NOT NULL
+        AND root_hash IS NOT NULL
+      FOR UPDATE
+    ),
+    released AS (
+      UPDATE ranked_mint_candidates
+      SET status = 'staged', reason = 'Storage confirmed; Mint not submitted and safe to resume',
+          spend_wei = '0', updated_at = now()
+      WHERE id = (SELECT id FROM uploaded)
+      RETURNING id
+    )
+    UPDATE ranked_mint_runs
+    SET spent_wei = ((spent_wei::numeric + COALESCE((SELECT spend_wei::numeric FROM uploaded), 0)))::text,
+        reserved_wei = GREATEST(0, reserved_wei::numeric - ${ITEM_RESERVATION.toString()}::numeric)::text,
+        updated_at = now()
+    WHERE id = ${runId}
+      AND EXISTS (SELECT 1 FROM released)
+  `);
+}
+
+async function finalizeConfirmedCandidate(input: {
+  runId: string;
+  candidateId: string;
+  skillId: string;
+  tokenId: number;
+  txHash: string | null;
+  actualSpend: bigint;
+}) {
+  return db.transaction(async tx => {
+    const [transitioned] = await tx.update(rankedMintCandidatesTable).set({
+      status: "minted",
+      tokenId: input.tokenId,
+      txHash: input.txHash,
+      spendWei: input.actualSpend.toString(),
+      reason: null,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(rankedMintCandidatesTable.id, input.candidateId),
+      eq(rankedMintCandidatesTable.status, "minting"),
+    )).returning({ id: rankedMintCandidatesTable.id });
+    if (!transitioned) return false;
+
+    await tx.update(skillsTable).set({
+      mintStatus: "minted",
+      tokenId: input.tokenId,
+      updatedAt: new Date(),
+    }).where(eq(skillsTable.skillId, input.skillId));
+    await tx.execute(sql`
+      UPDATE ranked_mint_runs
+      SET spent_wei = ((spent_wei::numeric + ${input.actualSpend.toString()}::numeric))::text,
+          reserved_wei = GREATEST(0, reserved_wei::numeric - ${ITEM_RESERVATION.toString()}::numeric)::text,
+          updated_at = now()
+      WHERE id = ${input.runId}
+    `);
+    return true;
+  });
+}
+
 async function reconcileSubmittedMints(runId: string) {
+  let reconciled = 0;
   const ambiguous = await db.select().from(rankedMintCandidatesTable)
     .where(and(eq(rankedMintCandidatesTable.runId, runId), eq(rankedMintCandidatesTable.status, "minting")));
   for (const candidate of ambiguous) {
@@ -318,36 +459,60 @@ async function reconcileSubmittedMints(runId: string) {
     const [skill] = await db.select().from(skillsTable)
       .where(eq(skillsTable.skillId, candidate.skillId)).limit(1);
     let tokenId = skill?.tokenId ?? null;
-    let actualSpend = 0n;
+    let actualSpend = BigInt(candidate.spendWei);
     if (tokenId === null && candidate.txHash) {
       const event = await getMintEventMetadata(candidate.txHash).catch(() => null);
       tokenId = event?.tokenId ?? null;
     }
     if (candidate.txHash) {
       const receipt = await getPublicClient().getTransactionReceipt({ hash: candidate.txHash as `0x${string}` }).catch(() => null);
-      if (receipt) actualSpend = receipt.gasUsed * receipt.effectiveGasPrice;
+      if (receipt) actualSpend += receipt.gasUsed * receipt.effectiveGasPrice;
     }
     if (tokenId === null) continue; // Ambiguous: never auto-resubmit.
-    await db.transaction(async tx => {
-      await tx.update(skillsTable).set({ mintStatus: "minted", tokenId, updatedAt: new Date() })
-        .where(eq(skillsTable.skillId, candidate.skillId!));
-      await tx.update(rankedMintCandidatesTable).set({
-        status: "minted", tokenId, spendWei: actualSpend.toString(), reason: null, updatedAt: new Date(),
-      }).where(eq(rankedMintCandidatesTable.id, candidate.id));
-      await tx.execute(sql`
-        UPDATE ranked_mint_runs
-        SET spent_wei = ((spent_wei::numeric + ${actualSpend.toString()}::numeric))::text,
-            reserved_wei = GREATEST(0, reserved_wei::numeric - ${ITEM_RESERVATION.toString()}::numeric)::text,
-            updated_at = now()
-        WHERE id = ${runId}
-      `);
+    const applied = await finalizeConfirmedCandidate({
+      runId,
+      candidateId: candidate.id,
+      skillId: candidate.skillId,
+      tokenId,
+      txHash: candidate.txHash,
+      actualSpend,
     });
-    await indexConfirmedSkillMint({ skillId: candidate.skillId, tokenId, txHash: candidate.txHash });
+    if (!applied) continue;
+    try {
+      await indexConfirmedSkillMint({ skillId: candidate.skillId, tokenId, txHash: candidate.txHash });
+    } catch (error) {
+      // The confirmed chain/Skill state is authoritative. Indexing is an
+      // idempotent projection and must never roll a confirmed Mint backwards.
+      await addEvent(runId, "index_pending", error instanceof Error ? error.message : "Market indexing deferred", candidate.id);
+    }
     await addEvent(runId, "mint_reconciled", candidate.txHash ?? `token ${tokenId}`, candidate.id);
+    reconciled++;
   }
+  return reconciled;
+}
+
+export async function reconcileRankedMintRun(runId: string) {
+  const run = await getRun(runId);
+  if (run.status === "running") {
+    throw new RankedMintActionConflictError("Pause the active worker before manual reconciliation");
+  }
+  const reconciled = await reconcileSubmittedMints(runId);
+  if (reconciled > 0 && run.status === "failed") {
+    await db.update(rankedMintRunsTable).set({
+      status: "paused",
+      sampleCompletedAt: run.sampleCompletedAt ?? new Date(),
+      error: `Recovered ${reconciled} confirmed Mint${reconciled === 1 ? "" : "s"}; review and continue when ready`,
+      updatedAt: new Date(),
+    }).where(and(eq(rankedMintRunsTable.id, runId), eq(rankedMintRunsTable.status, "failed")));
+  }
+  await addEvent(runId, "reconcile_complete", reconciled
+    ? `Recovered ${reconciled} confirmed Mint${reconciled === 1 ? "" : "s"}`
+    : "No newly confirmed transactions were found");
+  return getRankedMintDetail(runId);
 }
 
 export async function executeRankedMint(runId: string, mode: "sample" | "continue" | "auto", requested = 1) {
+  assertRankedMintLiveExecutionEnabled();
   const run = await getRun(runId);
   if (!isBatchMintSignerConfigured()) {
     throw new Error(
@@ -365,10 +530,11 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
       "Hard budget preflight failed: dedicated Community Mint and Storage signer balances exceed the run's remaining budget. Fund these isolated wallets only within the approved cap.",
     );
   }
-  if (mode === "continue" && !run.sampleCompletedAt) {
+  if (mode !== "sample" && !run.sampleCompletedAt) {
     const eligible = await db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable).where(and(eq(rankedMintCandidatesTable.runId, runId), eq(rankedMintCandidatesTable.status, "staged"))).limit(1);
     if (eligible.length) throw new RankedMintActionConflictError("A successful sample is required before continue");
   }
+  if (!Number.isInteger(requested) || requested < 1) throw new Error("Batch size must be a positive integer");
   const take = Math.max(1, Math.min(requested, mode === "auto" ? run.limit : 100));
   const workerId = crypto.randomUUID();
   const leaseUntil = new Date(Date.now() + LEASE_MS);
@@ -392,24 +558,15 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
   for (; claimedCount < take; claimedCount++) {
     const fresh = await getRun(runId); if (fresh.status !== "running") break;
     if (fresh.workerId !== workerId) break;
-    await db.update(rankedMintRunsTable).set({ leaseUntil: new Date(Date.now() + LEASE_MS), updatedAt: new Date() })
-      .where(and(eq(rankedMintRunsTable.id, runId), eq(rankedMintRunsTable.workerId, workerId)));
-    const reservation = await db.execute(sql`
-      UPDATE ranked_mint_runs
-      SET reserved_wei = ((reserved_wei::numeric + ${ITEM_RESERVATION.toString()}::numeric))::text
-      WHERE id = ${runId}
-        AND worker_id = ${workerId}
-        AND (spent_wei::numeric + reserved_wei::numeric + ${ITEM_RESERVATION.toString()}::numeric)
-            <= budget_limit_wei::numeric
-      RETURNING id
-    `);
-    if (!(reservation as unknown as { rows?: unknown[] }).rows?.length) {
-      await pauseRankedMint(runId, "Insufficient remaining budget for the per-item hard reservation");
-      break;
-    }
-    const candidate = await claimNextCandidate(runId);
+    const [renewed] = await db.update(rankedMintRunsTable).set({ leaseUntil: new Date(Date.now() + LEASE_MS), updatedAt: new Date() })
+      .where(and(
+        eq(rankedMintRunsTable.id, runId),
+        eq(rankedMintRunsTable.status, "running"),
+        eq(rankedMintRunsTable.workerId, workerId),
+      )).returning({ id: rankedMintRunsTable.id });
+    if (!renewed) break;
+    const candidate = await reserveAndClaimNextCandidate(runId, workerId);
     if (!candidate) {
-      await db.execute(sql`UPDATE ranked_mint_runs SET reserved_wei = GREATEST(0, reserved_wei::numeric - ${ITEM_RESERVATION.toString()}::numeric)::text WHERE id = ${runId}`);
       break;
     }
     try {
@@ -417,8 +574,13 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
       // balance decrease is part of this run's hard budget, not an ignored fee.
       const storageBefore = await getPublicClient().getBalance({ address: storageAccount.address }).catch(() => null);
       const content = await refetchFrozen(candidate);
+      if (!await workerOwnsRun(runId, workerId)) {
+        await releaseUnstartedCandidate(runId, candidate.id, candidate.status as "uploading" | "minting");
+        break;
+      }
       const skillId = candidate.skillId ?? `sk_${nanoid()}`;
       let uri = candidate.skillUri, root = candidate.rootHash, aesKey = candidate.aesKey, txSeq = candidate.storageTxSeq;
+      let storageSpend = BigInt(candidate.spendWei);
       if (!uri || !root) {
         const uploaded = await uploadSkillManifest({ skillId, repoUrl: candidate.repoUrl, name: candidate.skillName, ...(candidate.aiMeta as object) }, content);
         if (!uploaded.uploaded) throw new Error("Storage upload was not confirmed; refusing fallback hash");
@@ -437,14 +599,25 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
         // Keep the row exclusively claimed. It must never become claimable
         // between a confirmed upload and transaction submission.
         await db.update(rankedMintCandidatesTable).set({ skillId, skillUri: uri, rootHash: root, aesKey, storageTxSeq: txSeq, status: "minting", updatedAt: new Date() }).where(eq(rankedMintCandidatesTable.id, candidate.id));
+        const storageAfter = await getPublicClient().getBalance({ address: storageAccount.address }).catch(() => null);
+        storageSpend = storageBefore !== null && storageAfter !== null && storageBefore > storageAfter
+          ? storageBefore - storageAfter : 0n;
+        await db.update(rankedMintCandidatesTable).set({
+          spendWei: storageSpend.toString(),
+          updatedAt: new Date(),
+        }).where(and(
+          eq(rankedMintCandidatesTable.id, candidate.id),
+          eq(rankedMintCandidatesTable.status, "minting"),
+        ));
       }
       await db.insert(skillsTable).values({ skillId, repoUrl: candidate.repoUrl, manifestOwner: candidate.repoUrl, skillUri: uri, rootHash: root, aesKey, meta: { ...(candidate.aiMeta as object), rankedMintRunId: runId } }).onConflictDoNothing();
       await db.update(rankedMintCandidatesTable).set({ status: "minting", updatedAt: new Date() }).where(eq(rankedMintCandidatesTable.id, candidate.id));
-      const storageAfter = await getPublicClient().getBalance({ address: storageAccount.address }).catch(() => null);
-      const storageSpend = storageBefore !== null && storageAfter !== null && storageBefore > storageAfter
-        ? storageBefore - storageAfter : 0n;
       if (storageSpend >= ITEM_RESERVATION) {
         throw new Error("Storage cost consumed the complete per-item reservation; Mint was not submitted");
+      }
+      if (!await workerOwnsRun(runId, workerId)) {
+        await settleUploadedCandidateForResume(runId, candidate.id);
+        break;
       }
       const mint = await mintSkillOnChain(
         candidate.repoUrl,
@@ -461,19 +634,21 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
         ITEM_RESERVATION - storageSpend,
       );
       const actualSpend = BigInt(mint.spendWei) + storageSpend;
-      await db.transaction(async tx => {
-        await tx.update(skillsTable).set({ mintStatus: "minted", tokenId: mint.tokenId, updatedAt: new Date() }).where(eq(skillsTable.skillId, skillId));
-        await tx.update(rankedMintCandidatesTable).set({ status: "minted", tokenId: mint.tokenId, txHash: mint.txHash, spendWei: actualSpend.toString(), reason: null, updatedAt: new Date() }).where(eq(rankedMintCandidatesTable.id, candidate.id));
-        await tx.execute(sql`
-          UPDATE ranked_mint_runs
-          SET spent_wei = ((spent_wei::numeric + ${actualSpend.toString()}::numeric))::text,
-              reserved_wei = GREATEST(0, reserved_wei::numeric - ${ITEM_RESERVATION.toString()}::numeric)::text,
-              updated_at = now()
-          WHERE id = ${runId}
-        `);
+      const finalized = await finalizeConfirmedCandidate({
+        runId,
+        candidateId: candidate.id,
+        skillId,
+        tokenId: mint.tokenId,
+        txHash: mint.txHash,
+        actualSpend,
       });
-      await indexConfirmedSkillMint({ skillId, tokenId: mint.tokenId, txHash: mint.txHash });
-      await addEvent(runId, "minted", mint.txHash, candidate.id);
+      if (!finalized) continue;
+      try {
+        await indexConfirmedSkillMint({ skillId, tokenId: mint.tokenId, txHash: mint.txHash });
+      } catch (indexError) {
+        await addEvent(runId, "index_pending", indexError instanceof Error ? indexError.message : "Market indexing deferred", candidate.id);
+      }
+      await addEvent(runId, "minted", mint.txHash, candidate.id).catch(() => undefined);
     } catch (error) {
       const [latest] = await db.select().from(rankedMintCandidatesTable)
         .where(eq(rankedMintCandidatesTable.id, candidate.id)).limit(1);
@@ -481,6 +656,7 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
       // happened even when persisting its receipt/hash failed. Never return
       // such a row to an automatically retryable state. The chain event
       // listener can reconcile it through the pre-persisted skill/rootHash.
+      if (latest?.status === "minted") continue;
       const ambiguous = latest?.status === "minting" || latest?.status === "uploading";
       await db.update(rankedMintCandidatesTable).set({
         status: ambiguous ? latest!.status : "failed",
@@ -489,7 +665,10 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
           : error instanceof Error ? error.message : "mint failed",
         retryCount: candidate.retryCount + 1,
         updatedAt: new Date(),
-      }).where(eq(rankedMintCandidatesTable.id, candidate.id));
+      }).where(and(
+        eq(rankedMintCandidatesTable.id, candidate.id),
+        inArray(rankedMintCandidatesTable.status, ["uploading", "minting", "failed"]),
+      ));
       if (!ambiguous) {
         await db.execute(sql`
           UPDATE ranked_mint_runs
@@ -509,8 +688,14 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
       status: sampleSucceeded ? "paused" : "failed",
       sampleCompletedAt: sampleSucceeded ? new Date() : null,
       error: sampleSucceeded ? `${take}-item sample completed; administrator approval is required before continuing` : "Sample did not produce a confirmed Mint",
+      workerId: null,
+      leaseUntil: null,
       updatedAt: new Date(),
-    }).where(eq(rankedMintRunsTable.id, runId));
+    }).where(and(
+      eq(rankedMintRunsTable.id, runId),
+      eq(rankedMintRunsTable.status, "running"),
+      eq(rankedMintRunsTable.workerId, workerId),
+    ));
   } else {
     const ambiguous = await db.select({ id: rankedMintCandidatesTable.id }).from(rankedMintCandidatesTable)
       .where(and(eq(rankedMintCandidatesTable.runId, runId), inArray(rankedMintCandidatesTable.status, ["uploading", "minting"]))).limit(1);
@@ -518,13 +703,25 @@ export async function executeRankedMint(runId: string, mode: "sample" | "continu
       status: remaining.length || ambiguous.length ? "paused" : "completed",
       error: ambiguous.length ? "Paused pending reconciliation of an ambiguous external operation" : null,
       currentBatch: run.currentBatch + 1,
+      workerId: null,
+      leaseUntil: null,
       updatedAt: new Date(),
-    }).where(eq(rankedMintRunsTable.id, runId));
+    }).where(and(
+      eq(rankedMintRunsTable.id, runId),
+      eq(rankedMintRunsTable.status, "running"),
+      eq(rankedMintRunsTable.workerId, workerId),
+    ));
   }
   return getRun(runId);
 }
 export async function pauseRankedMint(runId: string, reason = "Paused by administrator") {
-  await db.update(rankedMintRunsTable).set({ status: "paused", error: reason, updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
+  const [paused] = await db.update(rankedMintRunsTable).set({
+    status: "paused", error: reason, workerId: null, leaseUntil: null, updatedAt: new Date(),
+  }).where(and(
+    eq(rankedMintRunsTable.id, runId),
+    inArray(rankedMintRunsTable.status, ["ready", "running"]),
+  )).returning({ id: rankedMintRunsTable.id });
+  if (!paused) throw new RankedMintActionConflictError("Only a ready or running Run can be paused");
   await addEvent(runId, "paused", reason);
 }
 export async function retryRankedMintCandidate(runId: string, candidateId: string) {
@@ -552,6 +749,10 @@ function summarize(run: typeof rankedMintRunsTable.$inferSelect, candidates: (ty
     minted: count(["minted"]), failed: count(["failed"]), skipped: count(["skipped"]),
     currentBatch: run.currentBatch, batchSize: run.batchSize,
     budgetLimitW0G: run.budgetLimitWei, spentW0G: run.spentWei,
+    reservedW0G: run.reservedWei,
+    remainingW0G: (BigInt(run.budgetLimitWei) > BigInt(run.spentWei) + BigInt(run.reservedWei)
+      ? BigInt(run.budgetLimitWei) - BigInt(run.spentWei) - BigInt(run.reservedWei)
+      : 0n).toString(),
     error: run.error ?? undefined,
     createdAt: run.createdAt.toISOString(), updatedAt: run.updatedAt.toISOString(),
   };
@@ -585,6 +786,7 @@ export async function getRankedMintOverview() {
     runs: details,
     signer: { configured: signer.configured && signer.lowPrivilege === true, address: signer.address, balance0G: signer.balance0G, detail: signer.detail },
     budget: { limitW0G: limit.toString(), spentW0G: spent.toString(), remainingW0G: (limit > spent ? limit - spent : 0n).toString() },
+    execution: getRankedMintExecutionStatus(),
   };
 }
 
