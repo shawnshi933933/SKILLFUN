@@ -237,7 +237,6 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
     const file = path ? files.get(path) : null;
     if (!path || !file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit");
     const licenseResult = resolveLicenseForManifest(files, path);
-    if (licenseResult.reason) return skip(candidate, licenseResult.reason);
     const redFlag = scanSkillContent(file);
     if (redFlag) return skip(candidate, `Security review rejected content (${redFlag})`);
     const sha = hashSkillContent(file);
@@ -270,8 +269,10 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
       repoUrl: canonicalSource, skillPath: path, sourceIdentity: identity, sourceCommit: commit, sourceFile: path,
       contentSha256: sha, license: licenseResult.license,
       licenseUrl: licenseResult.path ? `https://github.com/${repo.owner}/${repo.repo}/blob/${commit}/${licenseResult.path}` : null,
-      aiMeta: ai as unknown as Record<string, unknown>, aiStatus: "complete", status: "staged", reason: null, updatedAt: new Date(),
+      aiMeta: ai as unknown as Record<string, unknown>, aiStatus: "complete", status: "staged",
+      reason: licenseResult.reason, updatedAt: new Date(),
     }).where(eq(rankedMintCandidatesTable.id, candidate.id));
+    if (licenseResult.reason) await addEvent(candidate.runId, "license_warning", licenseResult.reason, candidate.id);
   } catch (error) { await skip(candidate, `Fail closed: ${error instanceof Error ? error.message : "source validation failed"}`, "failed"); }
 }
 async function skip(candidate: typeof rankedMintCandidatesTable.$inferSelect, reason: string, status: "skipped" | "failed" = "skipped") {
@@ -426,7 +427,11 @@ async function finalizeConfirmedCandidate(input: {
       tokenId: input.tokenId,
       txHash: input.txHash,
       spendWei: input.actualSpend.toString(),
-      reason: null,
+      reason: sql`CASE
+        WHEN ${rankedMintCandidatesTable.reason} LIKE 'License warning:%'
+        THEN ${rankedMintCandidatesTable.reason}
+        ELSE NULL
+      END`,
       updatedAt: new Date(),
     }).where(and(
       eq(rankedMintCandidatesTable.id, input.candidateId),

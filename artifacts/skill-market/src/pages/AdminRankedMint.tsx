@@ -544,10 +544,15 @@ export default function AdminRankedMint() {
                             ) : (
                               <div className="mt-1 text-[10px] text-muted-foreground">License: {c.license}</div>
                             )}
+                            {c.license && (
+                              <div className="mt-1 text-[10px] font-medium text-amber-600">
+                                Advisory only · does not block Mint
+                              </div>
+                            )}
                           </td>
                           <td className="px-5 py-3">
                             <StatusBadge status={c.status} className="mb-1 block w-fit shadow-sm" />
-                            {c.reason && <div className={`text-[10px] font-medium max-w-[220px] ${["uploading", "minting"].includes(c.status) ? "text-amber-600" : "text-destructive/80"}`} title={c.reason}>{c.reason}</div>}
+                            {c.reason && <div className={`text-[10px] font-medium max-w-[220px] ${["uploading", "minting"].includes(c.status) || c.reason.startsWith("License warning:") ? "text-amber-600" : "text-destructive/80"}`} title={c.reason}>{c.reason}</div>}
                             {["uploading", "minting"].includes(c.status) && (
                               <div className="mt-1 text-[10px] font-semibold text-amber-600">Awaiting reconciliation — do not retry</div>
                             )}

@@ -140,13 +140,7 @@ function normalizeSpdx(value: string): string {
 export function detectLicenseText(text: string): string {
   const spdxExpression = text.match(/SPDX-License-Identifier:\s*([^\r\n]+)/i)?.[1]?.trim();
   if (spdxExpression) {
-    if (
-      /\b(?:AND|OR|WITH)\b/i.test(spdxExpression) ||
-      /[()]/.test(spdxExpression) ||
-      !/^[A-Za-z0-9.+-]+$/.test(spdxExpression)
-    ) return "";
-    const normalized = normalizeSpdx(spdxExpression);
-    return PERMISSIVE_LICENSES.has(normalized) ? normalized : "";
+    return normalizeSpdx(spdxExpression);
   }
   return /MIT License/i.test(text) ? "mit"
     : /Apache License[\s\S]{0,120}Version 2\.0/i.test(text) ? "apache-2.0"
@@ -157,13 +151,14 @@ export function detectLicenseText(text: string): string {
               : /CC0 1\.0|Creative Commons Zero v?1\.0/i.test(text) ? "cc0-1.0"
                 : /The Unlicense/i.test(text) ? "unlicense"
                   : /BSD Zero Clause|0BSD/i.test(text) ? "0bsd"
-                    : "";
+                    : "unknown";
 }
 
 /**
  * Bind a license to the selected SKILL.md. The nearest directory wins:
  * manifest directory, each parent directory, then repository root. Multiple
- * files at the same level must resolve to the same allowed SPDX identifier.
+ * files at the same level are compared so conflicts can be reported. License
+ * findings are advisory to Ranked Mint; callers decide how to present them.
  */
 export function resolveLicenseForManifest(files: Map<string, string>, manifestPath: string): LicenseResolution {
   const normalizedManifest = manifestPath.replace(/^\/+|\/+$/g, "");
@@ -189,26 +184,26 @@ export function resolveLicenseForManifest(files: Map<string, string>, manifestPa
     const licenses = new Set(detected.map(item => item.license));
     if (licenses.size !== 1) {
       return {
-        license: "",
+        license: [...licenses].sort().join(" / "),
         path: null,
-        reason: `License rejected: conflicting license files in ${directory || "repository root"}`,
+        reason: `License warning: conflicting license files in ${directory || "repository root"}`,
       };
     }
     const [selected] = detected;
     if (!selected.license || !PERMISSIVE_LICENSES.has(selected.license)) {
       return {
-        license: "",
+        license: selected.license || "unknown",
         path: selected.path,
-        reason: `License rejected: unknown or non-permissive license at ${selected.path}`,
+        reason: `License warning: unknown or non-permissive license at ${selected.path}`,
       };
     }
     return { license: selected.license, path: selected.path, reason: null };
   }
 
   return {
-    license: "",
+    license: "unknown",
     path: null,
-    reason: `License rejected: no license file found for ${normalizedManifest}`,
+    reason: `License warning: no license file found for ${normalizedManifest}`,
   };
 }
 

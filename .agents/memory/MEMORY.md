@@ -13,3 +13,4 @@
 - [0G Router model permissions](0g-router-model-permissions.md) — `/models` is a public catalog; verify access with bounded completion probes and cache only successful models.
 - [Cross-environment confirmed Mint merges](confirmed-mint-merges.md) — append only after chain-identity reconciliation; keep audit resumable and recompute derived counters.
 - [Skill Mint identity](skill-mint-identity.md) — deduplicate by canonical GitHub Skill path and normalized source content, never encrypted 0G roots.
+- [Ranked Mint license policy](ranked-mint-license-policy.md) — license findings are visible advisories, never execution gates; source and safety checks remain mandatory.

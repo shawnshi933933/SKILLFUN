@@ -108,9 +108,10 @@ test("supports known license filenames and repository root fallback", () => {
   });
 });
 
-test("fails closed for missing and unknown licenses", () => {
+test("reports missing and unknown licenses as advisory findings", () => {
   const missing = resolveLicenseForManifest(new Map([["skills/a/SKILL.md", "# A"]]), "skills/a/SKILL.md");
-  assert.equal(missing.license, "");
+  assert.equal(missing.license, "unknown");
+  assert.match(missing.reason ?? "", /^License warning:/);
   assert.match(missing.reason ?? "", /no license file found/);
 
   const unknown = resolveLicenseForManifest(new Map([
@@ -118,46 +119,47 @@ test("fails closed for missing and unknown licenses", () => {
     ["skills/a/LICENSE", "A custom proprietary license"],
     ["LICENSE", "MIT License"],
   ]), "skills/a/SKILL.md");
-  assert.equal(unknown.license, "");
+  assert.equal(unknown.license, "unknown");
   assert.equal(unknown.path, "skills/a/LICENSE");
+  assert.match(unknown.reason ?? "", /^License warning:/);
   assert.match(unknown.reason ?? "", /unknown or non-permissive/);
 });
 
-test("fails closed for a recognized but non-permissive SPDX license", () => {
+test("preserves a recognized non-permissive SPDX license as an advisory finding", () => {
   const result = resolveLicenseForManifest(new Map([
     ["skills/a/SKILL.md", "# A"],
     ["skills/a/LICENSE", "SPDX-License-Identifier: GPL-3.0-only"],
   ]), "skills/a/SKILL.md");
-  assert.equal(result.license, "");
+  assert.equal(result.license, "gpl-3.0-only");
   assert.equal(result.path, "skills/a/LICENSE");
   assert.match(result.reason ?? "", /unknown or non-permissive/);
 });
 
-test("fails closed for SPDX AND expressions with non-permissive obligations", () => {
+test("preserves SPDX AND expressions as advisory findings", () => {
   const result = resolveLicenseForManifest(new Map([
     ["skills/a/SKILL.md", "# A"],
     ["skills/a/LICENSE", "SPDX-License-Identifier: MIT AND GPL-3.0-only"],
   ]), "skills/a/SKILL.md");
-  assert.equal(result.license, "");
+  assert.equal(result.license, "mit and gpl-3.0-only");
   assert.match(result.reason ?? "", /unknown or non-permissive/);
 });
 
-test("fails closed for SPDX OR expressions instead of choosing one branch", () => {
+test("preserves SPDX OR expressions as advisory findings", () => {
   const result = resolveLicenseForManifest(new Map([
     ["skills/a/SKILL.md", "# A"],
     ["skills/a/LICENSE", "SPDX-License-Identifier: MIT OR GPL-3.0-only"],
   ]), "skills/a/SKILL.md");
-  assert.equal(result.license, "");
+  assert.equal(result.license, "mit or gpl-3.0-only");
   assert.match(result.reason ?? "", /unknown or non-permissive/);
 });
 
-test("fails closed when license files at the winning level conflict", () => {
+test("reports conflicting license files as an advisory finding", () => {
   const result = resolveLicenseForManifest(new Map([
     ["skills/a/SKILL.md", "# A"],
     ["skills/a/LICENSE", "MIT License"],
     ["skills/a/COPYING", "Apache License\nVersion 2.0, January 2004"],
   ]), "skills/a/SKILL.md");
-  assert.equal(result.license, "");
+  assert.equal(result.license, "apache-2.0 / mit");
   assert.equal(result.path, null);
   assert.match(result.reason ?? "", /conflicting license files/);
 });
