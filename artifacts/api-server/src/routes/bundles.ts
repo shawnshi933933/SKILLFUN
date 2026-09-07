@@ -1,50 +1,61 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { bundlesTable, bundleSkillsTable, skillsTable, paymentProofsTable, invocationLogsTable } from "@workspace/db";
-import { eq, desc, asc, inArray, count, and, sql } from "drizzle-orm";
+import { eq, desc, asc, inArray, count, and, or, SQL, sql, getTableColumns } from "drizzle-orm";
 import { generateId } from "../lib/id.js";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { logger } from "../lib/logger.js";
+import { marketPaginationMeta, parseMarketPagination, parseMarketSort, parseMarketTags } from "../services/market-pagination.js";
 
 const router = Router();
 
 // GET /api/bundles
-router.get("/bundles", async (_req, res) => {
-  const bundles = await db
-    .select()
-    .from(bundlesTable)
-    .orderBy(desc(bundlesTable.createdAt))
-    .limit(100);
-
-  const bundleIds = bundles.map((b) => b.bundleId);
-  const skillCounts:      Record<string, number> = {};
-  const invocationCounts: Record<string, number> = {};
-
-  if (bundleIds.length > 0) {
-    const [skillRows, invokeRows] = await Promise.all([
-      db
-        .select({ bundleId: bundleSkillsTable.bundleId, cnt: count() })
-        .from(bundleSkillsTable)
-        .where(inArray(bundleSkillsTable.bundleId, bundleIds))
-        .groupBy(bundleSkillsTable.bundleId),
-      db
-        .select({ bundleId: invocationLogsTable.bundleId, cnt: count() })
-        .from(invocationLogsTable)
-        .where(inArray(invocationLogsTable.bundleId, bundleIds))
-        .groupBy(invocationLogsTable.bundleId),
-    ]);
-    for (const row of skillRows)  skillCounts[row.bundleId]      = Number(row.cnt);
-    for (const row of invokeRows) invocationCounts[row.bundleId] = Number(row.cnt);
+router.get("/bundles", async (req, res) => {
+  const { search, tags, tag, sort, dir } = req.query as Record<string, string | undefined>;
+  const { page, limit, offset } = parseMarketPagination(req.query);
+  const { sortKey, sortDir } = parseMarketSort(req.query, ["most_used", "newest", "price"], "most_used");
+  const conditions: SQL[] = [];
+  for (const selectedTag of parseMarketTags(tags ?? tag)) {
+    conditions.push(sql`${bundlesTable.meta}->'tags' @> ${JSON.stringify([selectedTag])}::jsonb`);
   }
-
-  const bundlesWithCount = bundles.map((b) => ({
-    ...b,
-    skillCount:  skillCounts[b.bundleId]      ?? 0,
-    invocations: invocationCounts[b.bundleId] ?? 0,
-  }));
-
-  res.json({ bundles: bundlesWithCount });
+  if (search?.trim()) {
+    conditions.push(sql`to_tsvector(
+      'simple',
+      ${bundlesTable.name} || ' ' || coalesce(${bundlesTable.description}, '')
+    ) @@ websearch_to_tsquery('simple', ${search.trim()})`);
+  }
+  const where = conditions.length ? and(...conditions) : undefined;
+  const skillCountExpr = sql<number>`(
+    select count(*)::int from ${bundleSkillsTable}
+    where ${bundleSkillsTable.bundleId} = ${bundlesTable.bundleId}
+  )`;
+  const invocationCountExpr = sql<number>`(
+    select count(*)::int from ${invocationLogsTable}
+    where ${invocationLogsTable.bundleId} = ${bundlesTable.bundleId}
+  )`;
+  const priceExpr = sql`coalesce(nullif(${bundlesTable.servicePrice}, ''), '0')::numeric`;
+  const bundleSortKey = sortKey as "most_used" | "newest" | "price";
+  const sortExpr: SQL = {
+    most_used: invocationCountExpr,
+    newest: sql`${bundlesTable.createdAt}`,
+    price: priceExpr,
+  }[bundleSortKey];
+  const [[totalRow], bundles] = await Promise.all([
+    db.select({ total: sql<number>`count(*)::int` }).from(bundlesTable).where(where),
+    db.select({
+      ...getTableColumns(bundlesTable),
+      skillCount: skillCountExpr,
+      invocations: invocationCountExpr,
+    })
+      .from(bundlesTable)
+      .where(where)
+      .orderBy(sortDir === "asc" ? asc(sortExpr) : desc(sortExpr), asc(bundlesTable.bundleId))
+      .limit(limit)
+      .offset(offset),
+  ]);
+  const total = totalRow?.total ?? 0;
+  res.json({ bundles, ...marketPaginationMeta(total, page, limit) });
 });
 
 // GET /api/bundles/:id

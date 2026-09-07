@@ -3,7 +3,7 @@ import { useSearch, Link } from "wouter";
 import Navbar from "@/components/Navbar";
 import SkillCard, { type SkillCardData } from "@/components/SkillCard";
 import BundleCard, { type BundleCardData } from "@/components/BundleCard";
-import { useSkills, useBundles } from "@/hooks/use-skills";
+import { useSkills, useBundles, useMarketTags, usePlatformStats } from "@/hooks/use-skills";
 import { type DbSkill, type DbBundle } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -102,6 +102,16 @@ export default function Market() {
   const [selectedTags, setSelectedTags]   = useState<Set<string>>(new Set());
   const [sortKey, setSortKey]             = useState<SortKey>("most_used");
   const [sortDir, setSortDir]             = useState<SortDir>("desc");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const PAGE_SIZE = 24;
+  const [skillPage, setSkillPage] = useState(1);
+  const [bundlePage, setBundlePage] = useState(1);
+  const selectedTagsKey = useMemo(() => [...selectedTags].sort().join(","), [selectedTags]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   function handleSort(key: SortKey) {
     if (key === sortKey) {
@@ -112,24 +122,33 @@ export default function Market() {
     }
   }
 
-  const { data: skillsData, isLoading: skillsLoading, error: skillsError } = useSkills();
-  const { data: bundlesData, isLoading: bundlesLoading, error: bundlesError } = useBundles();
+  const skillParams = useMemo(() => ({
+    page: skillPage,
+    limit: PAGE_SIZE,
+    search: debouncedSearch || undefined,
+    tags: selectedTagsKey || undefined,
+    encrypted: encryptedOnly || undefined,
+    sort: sortKey,
+    dir: sortDir,
+  }), [skillPage, debouncedSearch, selectedTagsKey, encryptedOnly, sortKey, sortDir]);
+  const bundleParams = useMemo(() => ({
+    page: bundlePage,
+    limit: PAGE_SIZE,
+    search: debouncedSearch || undefined,
+    tags: selectedTagsKey || undefined,
+    sort: (sortKey === "stars" || sortKey === "bundles" ? "most_used" : sortKey),
+    dir: sortDir,
+  }), [bundlePage, debouncedSearch, selectedTagsKey, sortKey, sortDir]);
+  const { data: skillsData, isLoading: skillsLoading, isFetching: skillsFetching, error: skillsError } = useSkills(skillParams);
+  const { data: bundlesData, isLoading: bundlesLoading, isFetching: bundlesFetching, error: bundlesError } = useBundles(bundleParams);
+  const { data: tagsData } = useMarketTags();
+  const { data: platformStats } = usePlatformStats();
 
   const skills  = useMemo(() => (skillsData?.skills  ?? []).map(adaptSkill), [skillsData]);
   const bundles = useMemo(() => (bundlesData?.bundles ?? []).map(adaptBundle), [bundlesData]);
 
-  // Collect unique tags sorted by frequency (most-used first)
-  const allTags = useMemo(() => {
-    const counts = new Map<string, number>();
-    skills.forEach(s => s.tags.forEach(t => counts.set(t, (counts.get(t) ?? 0) + 1)));
-    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([t]) => t);
-  }, [skills]);
-
-  const allBundleTags = useMemo(() => {
-    const counts = new Map<string, number>();
-    bundles.forEach(b => b.tags.forEach(t => counts.set(t, (counts.get(t) ?? 0) + 1)));
-    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).map(([t]) => t);
-  }, [bundles]);
+  const allTags = useMemo(() => tagsData?.skillTags.map(item => item.tag) ?? [], [tagsData]);
+  const allBundleTags = useMemo(() => tagsData?.bundleTags.map(item => item.tag) ?? [], [tagsData]);
   // Query results may get a new array identity after a background refresh even
   // when the visible tags have not changed. The string keys keep measurement
   // effects tied to actual tag-content changes instead.
@@ -153,20 +172,20 @@ export default function Market() {
   // watch for container-width changes via ResizeObserver so the clamp stays
   // correct after the viewport is resized.
   useLayoutEffect(() => {
-    const el = tagCloudRef.current;
-    if (!el) return;
+    const element = tagCloudRef.current as HTMLDivElement;
+    if (!element) return;
 
     let frameId: number | undefined;
     function measure() {
       if (frameId !== undefined) return;
       frameId = window.requestAnimationFrame(() => {
         frameId = undefined;
-        const firstTag = el.querySelector<HTMLElement>("[data-tag-btn]");
+        const firstTag = element.querySelector<HTMLElement>("[data-tag-btn]");
         if (!firstTag) return;
         const h = firstTag.offsetHeight;
         const GAP = 6; // gap-1.5 = 6px
         const height = h * 2 + GAP;
-        const overflow = el.scrollHeight > height + 2;
+        const overflow = element.scrollHeight > height + 2;
         const previous = tagCloudMeasurementRef.current;
 
         if (previous.height !== height) {
@@ -182,7 +201,7 @@ export default function Market() {
 
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    ro.observe(element);
     return () => {
       ro.disconnect();
       if (frameId !== undefined) window.cancelAnimationFrame(frameId);
@@ -193,20 +212,20 @@ export default function Market() {
   }, [tab, allTagsKey, showAllTags]);
 
   useLayoutEffect(() => {
-    const el = bundleTagCloudRef.current;
-    if (!el) return;
+    const element = bundleTagCloudRef.current as HTMLDivElement;
+    if (!element) return;
 
     let frameId: number | undefined;
     function measure() {
       if (frameId !== undefined) return;
       frameId = window.requestAnimationFrame(() => {
         frameId = undefined;
-        const firstTag = el.querySelector<HTMLElement>("[data-tag-btn]");
+        const firstTag = element.querySelector<HTMLElement>("[data-tag-btn]");
         if (!firstTag) return;
         const h = firstTag.offsetHeight;
         const GAP = 6;
         const height = h * 2 + GAP;
-        const overflow = el.scrollHeight > height + 2;
+        const overflow = element.scrollHeight > height + 2;
         const previous = bundleTagCloudMeasurementRef.current;
 
         if (previous.height !== height) {
@@ -222,22 +241,13 @@ export default function Market() {
 
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    ro.observe(element);
     return () => {
       ro.disconnect();
       if (frameId !== undefined) window.cancelAnimationFrame(frameId);
     };
   // Keep the Bundle cloud in sync with the same tab-remount lifecycle.
   }, [tab, allBundleTagsKey, showAllBundleTags]);
-
-  // Pagination
-  const PAGE_SIZE = 100;
-  const [skillPage,  setSkillPage]  = useState(1);
-  const [bundlePage, setBundlePage] = useState(1);
-
-  // Stable string key for selectedTags (Set → sorted CSV) so effects don't
-  // fire on every render when a new Set object is created with the same content.
-  const selectedTagsKey = useMemo(() => [...selectedTags].sort().join(","), [selectedTags]);
 
   // Reset pages when filters / sort change
   useEffect(() => {
@@ -256,51 +266,8 @@ export default function Market() {
     });
   }
 
-  const filteredSkills = useMemo(() => {
-    const list = skills.filter((s) => {
-      const matchSearch    = s.name.toLowerCase().includes(search.toLowerCase()) || s.description.toLowerCase().includes(search.toLowerCase());
-      const matchEncrypted = !encryptedOnly || s.encryptionEnabled;
-      const matchTags      = selectedTags.size === 0 || [...selectedTags].every((t) => s.tags.includes(t));
-      return matchSearch && matchEncrypted && matchTags;
-    });
-    const dir = sortDir === "asc" ? 1 : -1;
-    return [...list].sort((a, b) => {
-      switch (sortKey) {
-        case "most_used": return dir * ((a.invocations ?? 0) - (b.invocations ?? 0));
-        case "stars":     return dir * ((a.githubStars ?? 0) - (b.githubStars ?? 0));
-        case "bundles":   return dir * ((a.bundleCount ?? 0) - (b.bundleCount ?? 0));
-        case "price":     return dir * ((a.basePrice ?? 0) - (b.basePrice ?? 0));
-        case "newest":
-        default:          return dir === 1 ? -1 : 1; // "newest" desc = API order; asc = reversed
-      }
-    });
-  }, [skills, search, encryptedOnly, selectedTags, sortKey, sortDir]);
-
-  const filteredBundles = useMemo(() => {
-    const list = bundles.filter((b) => {
-      const matchSearch = b.name.toLowerCase().includes(search.toLowerCase()) ||
-        (b.description ?? "").toLowerCase().includes(search.toLowerCase());
-      const matchTags = selectedTags.size === 0 || [...selectedTags].every((t) => b.tags.includes(t));
-      return matchSearch && matchTags;
-    });
-    const dir = sortDir === "asc" ? 1 : -1;
-    return [...list].sort((a, b) => {
-      switch (sortKey) {
-        case "most_used": return dir * ((a.invocations ?? 0) - (b.invocations ?? 0));
-        case "price": {
-          const priceA = a.servicePrice && a.servicePrice !== "0" ? Number(BigInt(a.servicePrice)) : 0;
-          const priceB = b.servicePrice && b.servicePrice !== "0" ? Number(BigInt(b.servicePrice)) : 0;
-          return dir * (priceA - priceB);
-        }
-        case "newest":
-        default: return dir === 1 ? -1 : 1;
-      }
-    });
-  }, [bundles, search, selectedTags, sortKey, sortDir]);
-
-  // Hoisted total-pages — shared between clamping effects and the grid JSX
-  const skillTotalPages  = Math.max(1, Math.ceil(filteredSkills.length  / PAGE_SIZE));
-  const bundleTotalPages = Math.max(1, Math.ceil(filteredBundles.length / PAGE_SIZE));
+  const skillTotalPages = skillsData?.totalPages ?? 1;
+  const bundleTotalPages = bundlesData?.totalPages ?? 1;
 
   // Clamp current page when filtered data shrinks (e.g. user adds a tag filter
   // while on page 3 and the result set now only spans 1 page).
@@ -311,7 +278,7 @@ export default function Market() {
     setBundlePage((page) => page > bundleTotalPages ? bundleTotalPages : page);
   }, [bundleTotalPages]);
 
-  const totalInvocations = skills.reduce((s, k) => s + k.invocations, 0);
+  const totalInvocations = platformStats?.totalInvocations ?? 0;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -322,7 +289,7 @@ export default function Market() {
           <div>
             <h1 className="text-3xl font-bold">SkillFun Market</h1>
             <p className="text-muted-foreground mt-1">
-              {skills.length} Skills · {bundles.length} Bundles
+              {(platformStats?.totalSkills ?? skillsData?.total ?? 0).toLocaleString()} Skills · {(platformStats?.totalBundles ?? bundlesData?.total ?? 0).toLocaleString()} Bundles
               {totalInvocations > 0 && ` · ${totalInvocations.toLocaleString()} total invocations`}
               {" "}
               <span className="inline-flex items-center gap-1 text-emerald-400 text-xs">
@@ -509,7 +476,7 @@ export default function Market() {
         )}
 
         {/* Loading states */}
-        {(skillsLoading || bundlesLoading) && (
+        {((tab === "skills" ? skillsLoading : bundlesLoading)) && (
           <div className="flex items-center justify-center py-20 gap-2 text-muted-foreground">
             <Loader2 className="w-5 h-5 animate-spin" />
             <span className="text-sm">Loading from 0G Mainnet…</span>
@@ -517,7 +484,7 @@ export default function Market() {
         )}
 
         {/* Error states */}
-        {(skillsError || bundlesError) && !skillsLoading && !bundlesLoading && (
+        {((tab === "skills" ? skillsError : bundlesError)) && !(tab === "skills" ? skillsLoading : bundlesLoading) && (
           <div className="flex items-center gap-3 bg-destructive/10 border border-destructive/30 rounded-xl px-5 py-4 text-sm text-destructive mb-6">
             <AlertCircle className="w-5 h-5 shrink-0" />
             Failed to load data from API. Is the server running?
@@ -527,7 +494,7 @@ export default function Market() {
         {/* Skills grid */}
         {tab === "skills" && !skillsLoading && (
           <>
-            {filteredSkills.length === 0 ? (
+            {skills.length === 0 ? (
               <EmptyState
                 icon={<Zap className="w-8 h-8 text-muted-foreground" />}
                 title="No skills yet"
@@ -537,17 +504,17 @@ export default function Market() {
             ) : (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="skills-grid">
-                  {filteredSkills.slice((skillPage - 1) * PAGE_SIZE, skillPage * PAGE_SIZE).map((skill) => (
+                  {skills.map((skill) => (
                     <SkillCard key={skill.id} skill={skill} />
                   ))}
                 </div>
                 {skillTotalPages > 1 && (
                   <div className="flex items-center justify-center gap-4 mt-8">
-                    <Button variant="outline" size="sm" onClick={() => setSkillPage(p => p - 1)} disabled={skillPage === 1}>
+                    <Button variant="outline" size="sm" onClick={() => setSkillPage(p => p - 1)} disabled={skillPage === 1 || skillsFetching}>
                       ← Previous
                     </Button>
-                    <span className="text-sm text-muted-foreground">Page {skillPage} of {skillTotalPages}</span>
-                    <Button variant="outline" size="sm" onClick={() => setSkillPage(p => p + 1)} disabled={skillPage === skillTotalPages}>
+                    <span className="text-sm text-muted-foreground">Page {skillPage} of {skillTotalPages} · {(skillsData?.total ?? 0).toLocaleString()} results</span>
+                    <Button variant="outline" size="sm" onClick={() => setSkillPage(p => p + 1)} disabled={!skillsData?.hasMore || skillsFetching}>
                       Next →
                     </Button>
                   </div>
@@ -560,7 +527,7 @@ export default function Market() {
         {/* Bundles grid */}
         {tab === "bundles" && !bundlesLoading && (
           <>
-            {filteredBundles.length === 0 ? (
+            {bundles.length === 0 ? (
               <EmptyState
                 icon={<Layers className="w-8 h-8 text-muted-foreground" />}
                 title="No bundles yet"
@@ -570,17 +537,17 @@ export default function Market() {
             ) : (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="bundles-grid">
-                  {filteredBundles.slice((bundlePage - 1) * PAGE_SIZE, bundlePage * PAGE_SIZE).map((bundle) => (
+                  {bundles.map((bundle) => (
                     <BundleCard key={bundle.id} bundle={bundle} />
                   ))}
                 </div>
                 {bundleTotalPages > 1 && (
                   <div className="flex items-center justify-center gap-4 mt-8">
-                    <Button variant="outline" size="sm" onClick={() => setBundlePage(p => p - 1)} disabled={bundlePage === 1}>
+                    <Button variant="outline" size="sm" onClick={() => setBundlePage(p => p - 1)} disabled={bundlePage === 1 || bundlesFetching}>
                       ← Previous
                     </Button>
-                    <span className="text-sm text-muted-foreground">Page {bundlePage} of {bundleTotalPages}</span>
-                    <Button variant="outline" size="sm" onClick={() => setBundlePage(p => p + 1)} disabled={bundlePage === bundleTotalPages}>
+                    <span className="text-sm text-muted-foreground">Page {bundlePage} of {bundleTotalPages} · {(bundlesData?.total ?? 0).toLocaleString()} results</span>
+                    <Button variant="outline" size="sm" onClick={() => setBundlePage(p => p + 1)} disabled={!bundlesData?.hasMore || bundlesFetching}>
                       Next →
                     </Button>
                   </div>

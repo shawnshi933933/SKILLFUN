@@ -2,7 +2,7 @@ import { Router } from "express";
 import { db } from "@workspace/db";
 import { skillsTable, paymentProofsTable, curatorAuthorizationsTable, bundleSkillsTable, bundlesTable, skillContentCacheTable, invocationLogsTable } from "@workspace/db";
 import { analyzeSkillContent } from "../services/ai.js";
-import { eq, desc, and, SQL, count, isNull, isNotNull, getTableColumns, sql, inArray } from "drizzle-orm";
+import { eq, desc, asc, and, or, SQL, count, isNull, isNotNull, getTableColumns, sql, inArray } from "drizzle-orm";
 import { generateId } from "../lib/id.js";
 import { apiError, ErrorCode } from "../lib/errors.js";
 import { authMiddleware, verifyWalletSignature } from "../middleware/auth.js";
@@ -24,6 +24,7 @@ import {
   findDuplicateSkillSource,
   hashSkillContent,
 } from "../services/skill-source-identity.js";
+import { marketPaginationMeta, parseMarketPagination, parseMarketSort, parseMarketTags } from "../services/market-pagination.js";
 
 const SKILL_NFT_ADDRESS = getAddresses(16661).SkillNFT.toLowerCase();
 
@@ -131,7 +132,10 @@ async function fetchGithubStars(
 // GET /api/skills
 // Query params: status, owner, repo, tag (filter by tag in meta.tags JSONB array)
 router.get("/skills", async (req, res) => {
-  const { status, owner, repo, tag } = req.query as Record<string, string | undefined>;
+  const { status, owner, repo, tag, tags, search, encrypted, sort, dir } = req.query as Record<string, string | undefined>;
+  const { page, limit, offset } = parseMarketPagination(req.query);
+  const { sortKey, sortDir } = parseMarketSort(req.query, ["most_used", "stars", "bundles", "newest", "price"], "most_used");
+  const selectedTags = parseMarketTags(tags ?? tag);
 
   const conditions: SQL[] = [];
   if (status) {
@@ -146,32 +150,57 @@ router.get("/skills", async (req, res) => {
   if (owner) conditions.push(eq(skillsTable.ownerAddress, owner.toLowerCase()));
   if (repo)  conditions.push(sql`lower(rtrim(${skillsTable.repoUrl}, '/')) = lower(${repo.replace(/\/+$/, "")})`);
   // JSONB containment: meta->'tags' @> '["blockchain"]'
-  if (tag)   conditions.push(sql`${skillsTable.meta}->'tags' @> ${JSON.stringify([tag.toLowerCase().trim()])}::jsonb`);
+  for (const selectedTag of selectedTags) {
+    conditions.push(sql`${skillsTable.meta}->'tags' @> ${JSON.stringify([selectedTag])}::jsonb`);
+  }
+  if (search?.trim()) {
+    conditions.push(sql`to_tsvector(
+      'simple',
+      coalesce(${skillsTable.meta}->>'name', '') || ' ' || coalesce(${skillsTable.meta}->>'description', '') || ' ' || ${skillsTable.repoUrl}
+    ) @@ websearch_to_tsquery('simple', ${search.trim()})`);
+  }
+  if (encrypted === "true") conditions.push(isNotNull(skillsTable.rootHash));
 
-  // Include bundle count and real invocation count via LEFT JOINs
-  const rows = await db
-    .select({
+  const where = conditions.length ? and(...conditions) : undefined;
+  const bundleCountExpr = sql<number>`(
+    select count(*)::int from ${bundleSkillsTable}
+    where ${bundleSkillsTable.skillId} = ${skillsTable.skillId}
+  )`;
+  const invocationCountExpr = sql<number>`(
+    select count(*)::int from ${invocationLogsTable}
+    where ${invocationLogsTable.skillId} = ${skillsTable.skillId}
+  )`;
+  const priceExpr = sql<number>`case
+    when jsonb_typeof(${skillsTable.meta}->'basePrice') = 'number'
+      then (${skillsTable.meta}->>'basePrice')::numeric
+    else 0
+  end`;
+  const sortExpr: SQL = {
+    most_used: invocationCountExpr,
+    stars: sql`coalesce(${skillsTable.githubStars}, 0)`,
+    bundles: bundleCountExpr,
+    newest: sql`${skillsTable.createdAt}`,
+    price: priceExpr,
+  }[sortKey]!;
+
+  const [[totalRow], skills] = await Promise.all([
+    db.select({ total: sql<number>`count(*)::int` }).from(skillsTable).where(where),
+    db.select({
       ...getTableColumns(skillsTable),
-      bundleCount:      count(bundleSkillsTable.bundleId),
-      invocationCount:  sql<number>`count(distinct ${invocationLogsTable.id})`,
+      bundleCount: bundleCountExpr,
+      invocationCount: invocationCountExpr,
     })
-    .from(skillsTable)
-    .leftJoin(bundleSkillsTable,   eq(bundleSkillsTable.skillId,   skillsTable.skillId))
-    .leftJoin(invocationLogsTable, eq(invocationLogsTable.skillId, skillsTable.skillId))
-    .where(conditions.length ? and(...conditions) : undefined)
-    .groupBy(skillsTable.skillId)
-    .orderBy(desc(skillsTable.createdAt))
-    .limit(100);
-
-  // Fetch GitHub stars in parallel (best-effort)
-  const skills = await Promise.all(
-    rows.map(async (row) => ({
-      ...row,
-      githubStars: await fetchGithubStars(row.repoUrl, row.skillId, row.githubStars),
-    })),
-  );
-
-  res.json({ skills });
+      .from(skillsTable)
+      .where(where)
+      .orderBy(sortDir === "asc" ? asc(sortExpr) : desc(sortExpr), asc(skillsTable.skillId))
+      .limit(limit)
+      .offset(offset),
+  ]);
+  const total = totalRow?.total ?? 0;
+  for (const skill of skills) {
+    void fetchGithubStars(skill.repoUrl, skill.skillId, skill.githubStars);
+  }
+  res.json({ skills, ...marketPaginationMeta(total, page, limit) });
 });
 
 // GET /api/skills/check-duplicate?repo=owner/repo/tree/ref/path

@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:ai": "node --test test/ai-parser.test.mjs test/ai-models.test.mjs test/ai-model-recovery.test.mjs test/ai-model-persistence.test.mjs",
     "test:ranked-mint": "node --experimental-strip-types --test test/ranked-mint-parser.test.ts test/ranked-mint-filter.test.ts test/ranked-mint-execution.test.ts test/skill-source-identity.test.ts test/chain-receipt.test.ts",
+    "test:market": "node --experimental-strip-types --test test/market-pagination.test.ts",
     "ranked-mint": "pnpm run build && node --enable-source-maps ./dist/scripts/ranked-mint.mjs"
   },
   "dependencies": {

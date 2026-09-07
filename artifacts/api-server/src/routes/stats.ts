@@ -7,7 +7,7 @@ import {
   skillMintRecordsTable,
   skillsTable,
 } from "@workspace/db";
-import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 const router = Router();
 
@@ -41,6 +41,11 @@ interface LeaderboardResponse {
 }
 
 let statsCache: StatsCache | null = null;
+let marketTagsCache: {
+  skillTags: { tag: string; count: number }[];
+  bundleTags: { tag: string; count: number }[];
+  expiresAt: number;
+} | null = null;
 const leaderboardCache = new Map<string, {
   payload: LeaderboardResponse;
   expiresAt: number;
@@ -55,7 +60,10 @@ router.get("/stats", async (_req, res) => {
 
   const [[skills], [bundles], [invocations]] = await Promise.all([
     db.select({ total: count() }).from(skillsTable)
-      .where(inArray(skillsTable.mintStatus, ["minted", "claimed"])),
+      .where(and(
+        inArray(skillsTable.mintStatus, ["minted", "claimed"]),
+        isNotNull(skillsTable.tokenId),
+      )),
     db.select({ total: count() }).from(bundlesTable),
     db.select({ total: count() }).from(invocationLogsTable),
   ]);
@@ -67,6 +75,46 @@ router.get("/stats", async (_req, res) => {
     cachedAt: Date.now(),
   };
   res.json(statsCache);
+});
+
+router.get("/market/tags", async (_req, res) => {
+  if (marketTagsCache && marketTagsCache.expiresAt > Date.now()) {
+    res.json(marketTagsCache);
+    return;
+  }
+  const publicSkill = and(
+    inArray(skillsTable.mintStatus, ["minted", "claimed"]),
+    isNotNull(skillsTable.tokenId),
+  );
+  const normalizedSkillTag = sql<string>`lower(skill_tag.value)`;
+  const normalizedBundleTag = sql<string>`lower(bundle_tag.value)`;
+  const [skillTags, bundleTags] = await Promise.all([
+    db.select({
+      tag: normalizedSkillTag,
+      count: sql<number>`count(*)::int`,
+    })
+      .from(skillsTable)
+      .innerJoin(
+        sql`LATERAL jsonb_array_elements_text(coalesce(${skillsTable.meta}->'tags', '[]'::jsonb)) AS skill_tag(value)`,
+        sql`true`,
+      )
+      .where(publicSkill)
+      .groupBy(normalizedSkillTag)
+      .orderBy(desc(sql`count(*)`), asc(normalizedSkillTag)),
+    db.select({
+      tag: normalizedBundleTag,
+      count: sql<number>`count(*)::int`,
+    })
+      .from(bundlesTable)
+      .innerJoin(
+        sql`LATERAL jsonb_array_elements_text(coalesce(${bundlesTable.meta}->'tags', '[]'::jsonb)) AS bundle_tag(value)`,
+        sql`true`,
+      )
+      .groupBy(normalizedBundleTag)
+      .orderBy(desc(sql`count(*)`), asc(normalizedBundleTag)),
+  ]);
+  marketTagsCache = { skillTags, bundleTags, expiresAt: Date.now() + LEADERBOARD_TTL_MS };
+  res.json(marketTagsCache);
 });
 
 function parsePageParam(value: unknown, fallback: number, min: number, max: number): number {

@@ -73,6 +73,24 @@ export interface DbBundle {
   invocations?: number;
 }
 
+export interface MarketListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  tags?: string;
+  sort?: "most_used" | "stars" | "bundles" | "newest" | "price";
+  dir?: "asc" | "desc";
+  encrypted?: boolean;
+}
+
+export interface PaginatedMarketResponse {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
 export interface OnChainSkillData {
   tokenId:         number;
   manifestOwner:   string;
@@ -171,10 +189,16 @@ export type DuplicateSkill = Pick<
 >;
 
 export const skillsApi = {
-  list: (params?: { status?: MintStatus; owner?: string; repo?: string; tag?: string }) =>
-    apiFetch<{ skills: DbSkill[] }>(
-      "/skills" + (params ? "?" + new URLSearchParams(params as Record<string, string>).toString() : "")
-    ),
+  list: (params?: MarketListParams & { status?: MintStatus; owner?: string; repo?: string; tag?: string }) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params ?? {})) {
+      if (value !== undefined && value !== "" && value !== false) query.set(key, String(value));
+    }
+    const queryString = query.toString();
+    return apiFetch<{ skills: DbSkill[] } & PaginatedMarketResponse>(
+      `/skills${queryString ? `?${queryString}` : ""}`,
+    );
+  },
 
   get: (id: string) =>
     apiFetch<{ skill: DbSkill; onChain: OnChainSkillData | null }>(`/skills/${id}`),
@@ -289,7 +313,16 @@ export interface BundleAnalyticsResponse {
 // Bundles
 // ---------------------------------------------------------------------------
 export const bundlesApi = {
-  list: () => apiFetch<{ bundles: DbBundle[] }>("/bundles"),
+  list: (params?: MarketListParams) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params ?? {})) {
+      if (value !== undefined && value !== "" && value !== false) query.set(key, String(value));
+    }
+    const queryString = query.toString();
+    return apiFetch<{ bundles: DbBundle[] } & PaginatedMarketResponse>(
+      `/bundles${queryString ? `?${queryString}` : ""}`,
+    );
+  },
 
   get: (id: string) =>
     apiFetch<{ bundle: DbBundle; skills: (DbSkill & { position: number })[] }>(`/bundles/${id}`),
@@ -359,6 +392,10 @@ export interface PlatformStats {
 
 export const statsApi = {
   get: () => apiFetch<PlatformStats>("/stats"),
+  marketTags: () => apiFetch<{
+    skillTags: { tag: string; count: number }[];
+    bundleTags: { tag: string; count: number }[];
+  }>("/market/tags"),
 };
 
 export interface LeaderboardEntry {

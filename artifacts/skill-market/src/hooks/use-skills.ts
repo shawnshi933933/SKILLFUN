@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { skillsApi, bundlesApi, chainApi, authApi, proofsApi, leaderboardApi } from "@/lib/api";
+import { skillsApi, bundlesApi, chainApi, authApi, proofsApi, leaderboardApi, statsApi } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
 // Skills
@@ -9,6 +9,7 @@ export function useSkills(params?: Parameters<typeof skillsApi.list>[0]) {
     queryKey: ["skills", params],
     queryFn: () => skillsApi.list(params),
     staleTime: 30_000,
+    placeholderData: (previous) => previous,
   });
 }
 
@@ -24,11 +25,28 @@ export function useSkill(id: string | undefined) {
 // ---------------------------------------------------------------------------
 // Bundles
 // ---------------------------------------------------------------------------
-export function useBundles() {
+export function useBundles(params?: Parameters<typeof bundlesApi.list>[0]) {
   return useQuery({
-    queryKey: ["bundles"],
-    queryFn: () => bundlesApi.list(),
+    queryKey: ["bundles", params],
+    queryFn: () => bundlesApi.list(params),
     staleTime: 30_000,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useMarketTags() {
+  return useQuery({
+    queryKey: ["market-tags"],
+    queryFn: statsApi.marketTags,
+    staleTime: 60_000,
+  });
+}
+
+export function usePlatformStats() {
+  return useQuery({
+    queryKey: ["platform-stats"],
+    queryFn: statsApi.get,
+    staleTime: 60_000,
   });
 }
 
