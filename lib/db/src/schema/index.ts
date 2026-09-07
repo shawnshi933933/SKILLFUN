@@ -91,10 +91,6 @@ export const skillsTable = pgTable(
     index("skills_mint_status_idx").on(t.mintStatus),
     index("skills_market_created_idx").on(t.mintStatus, t.tokenId, t.createdAt),
     index("skills_tags_gin_idx").using("gin", sql`(${t.meta}->'tags')`),
-    index("skills_search_gin_idx").using(
-      "gin",
-      sql`to_tsvector('simple', coalesce(${t.meta}->>'name', '') || ' ' || coalesce(${t.meta}->>'description', '') || ' ' || ${t.repoUrl})`,
-    ),
   ]
 );
 
@@ -328,10 +324,6 @@ export const bundlesTable = pgTable(
     index("bundles_owner_idx").on(t.ownerAddress),
     index("bundles_created_idx").on(t.createdAt),
     index("bundles_tags_gin_idx").using("gin", sql`(${t.meta}->'tags')`),
-    index("bundles_search_gin_idx").using(
-      "gin",
-      sql`to_tsvector('simple', ${t.name} || ' ' || coalesce(${t.description}, ''))`,
-    ),
   ]
 );
 
