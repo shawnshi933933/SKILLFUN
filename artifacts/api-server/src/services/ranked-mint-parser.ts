@@ -64,24 +64,70 @@ export function parseSkillsShHtml(html: string): SkillsShRow[] {
  * best-effort fallback for environments without Vercel OIDC.
  */
 export function parseSkillsShApi(payload: unknown, page = 0, perPage = 100): SkillsShRow[] {
+  return parseSkillsShApiPage(payload, page, perPage).rows;
+}
+
+export type SkillsShApiPage = {
+  rows: SkillsShRow[];
+  rawCount: number;
+  pagination: { page: number; perPage: number; total: number } | null;
+};
+
+export function parseSkillsShApiPage(payload: unknown, page = 0, perPage = 100): SkillsShApiPage {
   const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   const raw = Array.isArray(body.skills) ? body.skills : Array.isArray(body.data) ? body.data : [];
-  return raw.flatMap((item, index) => {
+  const paginationBody = body.pagination && typeof body.pagination === "object"
+    ? body.pagination as Record<string, unknown>
+    : null;
+  const parsedPagination = paginationBody
+    ? {
+        page: Number(paginationBody.page),
+        perPage: Number(paginationBody.perPage ?? paginationBody.per_page),
+        total: Number(paginationBody.total),
+      }
+    : null;
+  const pagination = parsedPagination
+    && Number.isInteger(parsedPagination.page) && parsedPagination.page >= 0
+    && Number.isInteger(parsedPagination.perPage) && parsedPagination.perPage > 0 && parsedPagination.perPage <= 500
+    && Number.isInteger(parsedPagination.total) && parsedPagination.total >= 0
+      ? parsedPagination
+      : null;
+  const effectivePage = pagination?.page ?? page;
+  const effectivePerPage = pagination?.perPage ?? perPage;
+  const rows = raw.flatMap((item, index) => {
     if (!item || typeof item !== "object") return [];
     const skill = item as Record<string, unknown>;
     const id = String(skill.id ?? "");
     const source = String(skill.source ?? "");
-    const installUrl = String(skill.installUrl ?? "");
-    const repoUrl = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source)
-      ? source
-      : installUrl.match(/github\.com\/([^/]+\/[^/#?]+)/i)?.[1] ?? "";
-    if (!repoUrl) return [];
+    const idSegments = id.split("/").filter(Boolean);
+    if (idSegments.length < 3 || idSegments.join("/") !== id) return [];
+    if (!idSegments.slice(0, 2).every(segment => /^[A-Za-z0-9_.-]+$/.test(segment))) return [];
+    const repoUrl = `${idSegments[0]}/${idSegments[1]}`;
+    if (source.toLowerCase() !== repoUrl.toLowerCase()) return [];
     const skillName = String(skill.name ?? skill.slug ?? id.split("/").at(-1) ?? "").trim();
-    const skillsShUrl = String(skill.url ?? (id ? `https://skills.sh/${id}` : ""));
+    const skillsShUrl = String(skill.url ?? "");
     if (!skillName || !skillsShUrl) return [];
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(skillsShUrl);
+    } catch {
+      return [];
+    }
+    if (
+      parsedUrl.protocol !== "https:"
+      || !["skills.sh", "www.skills.sh"].includes(parsedUrl.hostname.toLowerCase())
+      || parsedUrl.username
+      || parsedUrl.password
+      || parsedUrl.search
+      || parsedUrl.hash
+      || parsedUrl.pathname.split("/").filter(Boolean).join("/") !== id
+    ) return [];
     const numeric = skill.installCount ?? skill.installs ?? skill.downloads ?? skill.install_count;
     const installCount = typeof numeric === "number" ? numeric : parseCount(String(numeric ?? "0"));
-    const rankValue = typeof skill.rank === "number" ? skill.rank : page * perPage + index + 1;
+    const rankValue = skill.rank === undefined
+      ? effectivePage * effectivePerPage + index + 1
+      : Number(skill.rank);
+    if (!Number.isInteger(rankValue) || rankValue < 1) return [];
     return [{
       rank: rankValue,
       skillName: skillName.slice(0, 200),
@@ -91,6 +137,7 @@ export function parseSkillsShApi(payload: unknown, page = 0, perPage = 100): Ski
       sourceId: id || undefined,
     }];
   });
+  return { rows, rawCount: raw.length, pagination };
 }
 
 export function selectSkillManifestPath(paths: string[], skillPath: string): string | null {

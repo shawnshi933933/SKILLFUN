@@ -16,3 +16,4 @@
 - [Ranked Mint license policy](ranked-mint-license-policy.md) — license findings are visible advisories, never execution gates.
 - [Ranked Mint content policy](ranked-mint-content-policy.md) — Mint exact, non-duplicate Skill sources without inspecting instructions for dangerous-looking text.
 - [Ranked Mint future exclusions](ranked-mint-future-exclusions.md) — admin exclusions are reversible and match exact canonical Skill paths, never inferred slugs or whole repositories.
+- [Ranked Mint catalog discovery](ranked-mint-catalog-discovery.md) — use official dynamic sitemaps without Vercel OIDC; never treat homepage HTML as a complete catalog.

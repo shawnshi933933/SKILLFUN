@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseSkillsShApi, parseSkillsShHtml, resolveLicenseForManifest,
+  parseSkillsShApi, parseSkillsShApiPage, parseSkillsShHtml, resolveLicenseForManifest,
   selectSkillManifestPath,
 } from "../src/services/ranked-mint-parser.ts";
 
@@ -38,6 +38,23 @@ test("parses paginated skills.sh API rows", () => {
     sourceId: "mattpocock/skills/grill-me",
   }]);
 });
+
+test("parses official skills.sh pagination metadata", () => {
+  const page = parseSkillsShApiPage({
+    skills: [apiSkillFixture],
+    pagination: { page: 4, perPage: 500, total: 20_000 },
+  }, 4, 500);
+  assert.deepEqual(page.pagination, { page: 4, perPage: 500, total: 20_000 });
+  assert.equal(page.rawCount, 1);
+});
+
+const apiSkillFixture = {
+  id: "owner/repo/example",
+  source: "owner/repo",
+  name: "example",
+  url: "https://skills.sh/owner/repo/example",
+  installs: 10,
+};
 
 test("finds a Skill nested below a repository category", () => {
   assert.equal(selectSkillManifestPath([

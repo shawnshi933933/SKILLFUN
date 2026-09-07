@@ -156,6 +156,20 @@ test("deduplicates rows across independently fetched pages", () => {
   assert.equal(second.duplicateRows, 1);
 });
 
+test("reports a fully imported source batch with no new candidates", () => {
+  const index = buildImportedSourceIndex([
+    { sourceIdentity: "owner/repo:one", status: "minted" },
+    { sourceIdentity: "owner/repo:two", status: "minted" },
+  ]);
+  const result = filterRankedRows([
+    row(265, "owner/repo", "one"),
+    row(266, "owner/repo", "two"),
+  ], 10, index);
+  assert.equal(result.rows.length, 0);
+  assert.equal(result.scanned, 2);
+  assert.equal(result.excluded, 2);
+});
+
 test("treats branch and immutable commit links as the same Skill identity", () => {
   const branch = canonicalGitHubSkillIdentity(
     "vercel-labs/skills/tree/main/skills/find-skills",

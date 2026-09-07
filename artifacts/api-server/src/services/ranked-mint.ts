@@ -34,6 +34,7 @@ import {
   TagVocabularyUnavailableError,
 } from "./tag-vocabulary.js";
 import { rankedMintExecutionStatus } from "./ranked-mint-execution.js";
+import { scanSkillsShApi, scanSkillsShSitemaps } from "./ranked-mint-source.js";
 
 const SOURCE = "https://skills.sh/";
 const DEFAULT_BUDGET = parseEther("100");
@@ -99,6 +100,10 @@ export async function createRankedMintRun(input: { limit: number; budgetWei?: st
   let scanned = 0;
   let excluded = 0;
   let duplicateRows = 0;
+  let pagesOrSitemaps = 0;
+  let advertisedRows = 0;
+  let highestRank = 0;
+  let sourceExhausted = false;
   const seenRows = new Set<string>();
   const selectNewRows = (batch: ReturnType<typeof parseSkillsShHtml>) => {
     const result = filterRankedRows(batch, input.limit - rows.length, importedIndex, seenRows);
@@ -108,24 +113,26 @@ export async function createRankedMintRun(input: { limit: number; budgetWei?: st
     duplicateRows += result.duplicateRows;
   };
   if (oidc) {
-    const perPage = 500;
-    for (let page = 0; rows.length < input.limit && page < 100; page++) {
-      const url = `https://skills.sh/api/v1/skills?view=all-time&page=${page}&per_page=${perPage}`;
-      const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${oidc}`, "User-Agent": "skillfun-ranked-mint" },
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (!response.ok) throw new Error(`skills.sh API snapshot failed (${response.status})`);
-      const parsed = parseSkillsShApi(await response.json(), page, perPage);
-      selectNewRows(parsed);
-      if (parsed.length < perPage) break;
-    }
-    source = "https://skills.sh/api/v1/skills?view=all-time";
+    const scan = await scanSkillsShApi({
+      oidcToken: oidc,
+      onRows: selectNewRows,
+      shouldContinue: () => rows.length < input.limit,
+    });
+    source = scan.source;
+    pagesOrSitemaps = scan.fetchedPages;
+    advertisedRows = scan.advertisedRows;
+    highestRank = scan.highestRank;
+    sourceExhausted = scan.exhausted;
   } else {
-    const response = await fetch(SOURCE, { headers: { "User-Agent": "skillfun-ranked-mint" }, signal: AbortSignal.timeout(20_000) });
-    if (!response.ok) throw new Error(`skills.sh snapshot failed (${response.status})`);
-    selectNewRows(parseSkillsShHtml(await response.text()));
-    source = `${SOURCE} (HTML fallback; API OIDC not configured)`;
+    const scan = await scanSkillsShSitemaps({
+      onRows: selectNewRows,
+      shouldContinue: () => rows.length < input.limit,
+    });
+    source = scan.source;
+    pagesOrSitemaps = scan.scannedSitemaps;
+    advertisedRows = scan.advertisedRows;
+    highestRank = scan.highestRank;
+    sourceExhausted = scan.exhausted;
   }
   const deduped = rows.slice(0, input.limit);
   const id = `rmr_${nanoid()}`;
@@ -145,7 +152,11 @@ export async function createRankedMintRun(input: { limit: number; budgetWei?: st
     `scanned ${scanned}`,
     `excluded ${excluded} already imported`,
     duplicateRows ? `deduplicated ${duplicateRows}` : "",
-    deduped.length < input.limit ? "source shortfall" : "",
+    `${pagesOrSitemaps} ${oidc ? "API pages" : "Skill sitemaps"}`,
+    `${advertisedRows} source rows advertised`,
+    `highest rank ${highestRank}`,
+    sourceExhausted ? "source fully scanned" : "stopped after request target was filled",
+    deduped.length < input.limit ? "source exhausted before request target" : "",
   ].filter(Boolean).join("; ");
   await addEvent(id, "snapshot", detail);
   return getRun(id);
