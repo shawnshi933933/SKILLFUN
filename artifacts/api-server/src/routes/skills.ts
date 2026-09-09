@@ -102,14 +102,24 @@ router.get("/skills", async (req, res) => {
   if (encrypted === "true") conditions.push(isNotNull(skillsTable.rootHash));
 
   const where = conditions.length ? and(...conditions) : undefined;
-  const bundleCountExpr = sql<number>`(
-    select count(*)::int from ${bundleSkillsTable}
-    where ${bundleSkillsTable.skillId} = ${skillsTable.skillId}
-  )`;
-  const invocationCountExpr = sql<number>`(
-    select count(*)::int from ${invocationLogsTable}
-    where ${invocationLogsTable.skillId} = ${skillsTable.skillId}
-  )`;
+  const bundleCounts = db
+    .select({
+      skillId: bundleSkillsTable.skillId,
+      value: count().as("bundle_count"),
+    })
+    .from(bundleSkillsTable)
+    .groupBy(bundleSkillsTable.skillId)
+    .as("bundle_counts");
+  const invocationCounts = db
+    .select({
+      skillId: invocationLogsTable.skillId,
+      value: count().as("invocation_count"),
+    })
+    .from(invocationLogsTable)
+    .groupBy(invocationLogsTable.skillId)
+    .as("invocation_counts");
+  const bundleCountExpr = sql<number>`coalesce(${bundleCounts.value}, 0)::int`;
+  const invocationCountExpr = sql<number>`coalesce(${invocationCounts.value}, 0)::int`;
   const priceExpr = sql<number>`case
     when jsonb_typeof(${skillsTable.meta}->'basePrice') = 'number'
       then (${skillsTable.meta}->>'basePrice')::numeric
@@ -131,6 +141,8 @@ router.get("/skills", async (req, res) => {
       invocationCount: invocationCountExpr,
     })
       .from(skillsTable)
+      .leftJoin(bundleCounts, eq(bundleCounts.skillId, skillsTable.skillId))
+      .leftJoin(invocationCounts, eq(invocationCounts.skillId, skillsTable.skillId))
       .where(where)
       .orderBy(
         ...(sortKey === "stars"
