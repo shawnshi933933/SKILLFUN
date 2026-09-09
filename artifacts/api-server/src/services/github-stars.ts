@@ -8,7 +8,7 @@ type CachedStars = {
 type PersistStars = (stars: number) => Promise<unknown>;
 
 const githubStarsCache = new Map<string, CachedStars>();
-const GITHUB_CACHE_TTL = 60 * 60 * 1000;
+const GITHUB_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 const GITHUB_FAILURE_CACHE_TTL = 60 * 1000;
 const GITHUB_MAX_CONCURRENCY = 6;
 const githubStarsInFlight = new Map<string, Promise<GithubStars>>();
@@ -54,22 +54,13 @@ export async function fetchGithubStars(
     return cached.stars ?? dbStars ?? null;
   }
 
-  const refresh = getOrStartGithubRefresh(ownerRepo, fetchImpl);
-
-  if (dbStars !== null && dbStars !== undefined) {
-    void refresh.then(async (stars) => {
-      if (stars !== null) await persistStars(stars);
-    }).catch(() => {});
-    return dbStars;
-  }
-
-  const stars = await refresh;
+  const stars = await getOrStartGithubRefresh(ownerRepo, fetchImpl);
   if (stars !== null) {
     await persistStars(stars).catch(() => {
       // The current response remains correct even if this best-effort cache write fails.
     });
   }
-  return stars;
+  return stars ?? dbStars ?? null;
 }
 
 function getOrStartGithubRefresh(
@@ -126,7 +117,11 @@ function getOrStartGithubRefresh(
 
 export function getGithubStarsMaxConcurrencyForTests(): number {
   return GITHUB_MAX_CONCURRENCY;
-  }
+}
+
+export function getGithubStarsCacheTtlForTests(): number {
+  return GITHUB_CACHE_TTL;
+}
 
 export function clearGithubStarsCacheForTests(): void {
   githubStarsCache.clear();

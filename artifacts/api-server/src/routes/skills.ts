@@ -52,6 +52,23 @@ async function getConfirmedSkillsForDuplicateCheck() {
 
 const GITHUB_STARS_RESPONSE_BUDGET_MS = 2500;
 
+async function withGithubStarsResponseBudget(
+  starsPromise: Promise<number | null>,
+  fallback: number | null,
+): Promise<number | null> {
+  let timeout: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      starsPromise,
+      new Promise<number | null>((resolve) => {
+        timeout = setTimeout(() => resolve(fallback), GITHUB_STARS_RESPONSE_BUDGET_MS);
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
 // GET /api/skills
 // Query params: status, owner, repo, tag (filter by tag in meta.tags JSONB array)
 router.get("/skills", async (req, res) => {
@@ -128,27 +145,7 @@ router.get("/skills", async (req, res) => {
       .offset(offset),
   ]);
   const total = totalRow?.total ?? 0;
-  const enrichSkill = async (skill: typeof skills[number]) => ({
-    ...skill,
-    githubStars: await fetchGithubStars(
-      skill.repoUrl,
-      skill.githubStars,
-      async (stars) => {
-        await db.update(skillsTable)
-          .set({ githubStars: stars })
-          .where(eq(skillsTable.skillId, skill.skillId));
-      },
-    ),
-  });
-  const enrichedSkills = await Promise.all(skills.map(async (skill) => {
-    return Promise.race([
-      enrichSkill(skill),
-      new Promise<typeof skill>((resolve) => {
-        setTimeout(() => resolve(skill), GITHUB_STARS_RESPONSE_BUDGET_MS);
-      }),
-    ]);
-  }));
-  res.json({ skills: enrichedSkills, ...marketPaginationMeta(total, page, limit) });
+  res.json({ skills, ...marketPaginationMeta(total, page, limit) });
 });
 
 // GET /api/skills/check-duplicate?repo=owner/repo/tree/ref/path
@@ -186,6 +183,20 @@ router.get("/skills/:id", async (req, res) => {
     return;
   }
 
+  const githubStarsPromise = fetchGithubStars(
+    skill.repoUrl,
+    skill.githubStars,
+    async (stars) => {
+      await db.update(skillsTable)
+        .set({ githubStars: stars })
+        .where(eq(skillsTable.skillId, skill.skillId));
+    },
+  );
+  const githubStars = await withGithubStarsResponseBudget(
+    githubStarsPromise,
+    skill.githubStars,
+  );
+
   let onChain = null;
   if (skill.tokenId !== null) {
     try {
@@ -195,7 +206,7 @@ router.get("/skills/:id", async (req, res) => {
     }
   }
 
-  res.json({ skill, onChain });
+  res.json({ skill: { ...skill, githubStars }, onChain });
 });
 
 // GET /api/skills/:id/bundles — return bundles that contain this skill

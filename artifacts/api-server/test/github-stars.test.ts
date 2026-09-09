@@ -4,10 +4,15 @@ import {
   clearGithubStarsCacheForTests,
   extractOwnerRepo,
   fetchGithubStars,
+  getGithubStarsCacheTtlForTests,
   getGithubStarsMaxConcurrencyForTests,
 } from "../src/services/github-stars.ts";
 
 beforeEach(() => clearGithubStarsCacheForTests());
+
+test("caches successful GitHub star counts for seven days", () => {
+  assert.equal(getGithubStarsCacheTtlForTests(), 7 * 24 * 60 * 60 * 1000);
+});
 
 test("extracts the repository from a pinned monorepo skill path", () => {
   assert.equal(
@@ -50,16 +55,13 @@ test("returns null when GitHub fails and no stored value exists", async () => {
 });
 
 test("falls back to a stored database value when GitHub fails", async () => {
-  let resolveRequest!: (response: Response) => void;
-  const pendingRequest = new Promise<Response>((resolve) => { resolveRequest = resolve; });
   const stars = await fetchGithubStars(
     "owner/stored-repo",
     17,
     async () => {},
-    async () => pendingRequest,
+    async () => new Response("unavailable", { status: 503 }),
   );
   assert.equal(stars, 17);
-  resolveRequest(new Response("unavailable", { status: 503 }));
 });
 
 test("reuses a successful cached value without a second request", async () => {
