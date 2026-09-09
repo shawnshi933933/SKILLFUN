@@ -25,6 +25,7 @@ import {
   hashSkillContent,
 } from "../services/skill-source-identity.js";
 import { marketPaginationMeta, parseMarketPagination, parseMarketSort, parseMarketTags } from "../services/market-pagination.js";
+import { fetchGithubStars } from "../services/github-stars.js";
 
 const SKILL_NFT_ADDRESS = getAddresses(16661).SkillNFT.toLowerCase();
 
@@ -49,85 +50,7 @@ async function getConfirmedSkillsForDuplicateCheck() {
     );
 }
 
-// ── GitHub stars in-memory cache (1 hour TTL) ─────────────────────────────
-const githubStarsCache = new Map<string, { stars: number; fetchedAt: number }>();
-const GITHUB_CACHE_TTL = 60 * 60 * 1000;
-
-/** Extract "owner/repo" from any repoUrl variant:
- *  - "owner/repo"
- *  - "owner/repo/subpath/..."    (monorepo skill)
- *  - "https://github.com/owner/repo"
- *  - "https://github.com/owner/repo/tree/main/skills/foo"
- */
-function extractOwnerRepo(repoUrl: string): string | null {
-  // Strip protocol + github.com prefix if present
-  const stripped = repoUrl
-    .replace(/^https?:\/\/github\.com\//, "")
-    .replace(/^github\.com\//, "");
-  const parts = stripped.split("/").filter(Boolean);
-  if (parts.length < 2) return null;
-  return `${parts[0]}/${parts[1]}`;
-}
-
-/**
- * Fetch GitHub stars for a skill, with three-layer fallback:
- *   1. In-memory cache (1 hr TTL) — fastest
- *   2. GitHub API — refreshes the value and persists it to DB
- *   3. DB stored value — survives server restarts when GitHub is unreachable
- *
- * @param repoUrl  Any repoUrl format stored in the DB
- * @param skillId  Used to persist the result back to the skills row
- * @param dbStars  The current value in the DB row (passed in to avoid an extra query)
- */
-async function fetchGithubStars(
-  repoUrl: string,
-  skillId: string,
-  dbStars: number | null | undefined,
-): Promise<number> {
-  const ownerRepo = extractOwnerRepo(repoUrl);
-  if (!ownerRepo) return 0;
-
-  // 1. Memory cache hit
-  const cached = githubStarsCache.get(ownerRepo);
-  if (cached && Date.now() - cached.fetchedAt < GITHUB_CACHE_TTL) return cached.stars;
-
-  // 2. Try GitHub API
-  try {
-    const headers: Record<string, string> = { Accept: "application/vnd.github.v3+json" };
-    const clientId     = process.env.GITHUB_CLIENT_ID;
-    const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-    if (clientId && clientSecret) {
-      headers["Authorization"] = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
-    }
-
-    const res = await fetch(`https://api.github.com/repos/${ownerRepo}`, {
-      headers,
-      signal: AbortSignal.timeout(5000),
-    });
-
-    if (!res.ok) {
-      // Rate-limited or error — fall back to DB value
-      return dbStars ?? cached?.stars ?? 0;
-    }
-
-    const data = await res.json() as { stargazers_count?: number };
-    const stars = data.stargazers_count ?? 0;
-
-    // Update memory cache
-    githubStarsCache.set(ownerRepo, { stars, fetchedAt: Date.now() });
-
-    // Persist to DB asynchronously (fire-and-forget, don't block response)
-    db.update(skillsTable)
-      .set({ githubStars: stars })
-      .where(eq(skillsTable.skillId, skillId))
-      .catch(() => { /* best-effort */ });
-
-    return stars;
-  } catch {
-    // Network error — use DB value as cold-start fallback
-    return dbStars ?? cached?.stars ?? 0;
-  }
-}
+const GITHUB_STARS_RESPONSE_BUDGET_MS = 2500;
 
 // GET /api/skills
 // Query params: status, owner, repo, tag (filter by tag in meta.tags JSONB array)
@@ -177,7 +100,7 @@ router.get("/skills", async (req, res) => {
   end`;
   const sortExpr: SQL = {
     most_used: invocationCountExpr,
-    stars: sql`coalesce(${skillsTable.githubStars}, 0)`,
+    stars: sql`${skillsTable.githubStars}`,
     bundles: bundleCountExpr,
     newest: sql`${skillsTable.createdAt}`,
     price: priceExpr,
@@ -192,15 +115,40 @@ router.get("/skills", async (req, res) => {
     })
       .from(skillsTable)
       .where(where)
-      .orderBy(sortDir === "asc" ? asc(sortExpr) : desc(sortExpr), asc(skillsTable.skillId))
+      .orderBy(
+        ...(sortKey === "stars"
+          ? [
+              asc(sql`${skillsTable.githubStars} is null`),
+              sortDir === "asc" ? asc(sortExpr) : desc(sortExpr),
+            ]
+          : [sortDir === "asc" ? asc(sortExpr) : desc(sortExpr)]),
+        asc(skillsTable.skillId),
+      )
       .limit(limit)
       .offset(offset),
   ]);
   const total = totalRow?.total ?? 0;
-  for (const skill of skills) {
-    void fetchGithubStars(skill.repoUrl, skill.skillId, skill.githubStars);
-  }
-  res.json({ skills, ...marketPaginationMeta(total, page, limit) });
+  const enrichSkill = async (skill: typeof skills[number]) => ({
+    ...skill,
+    githubStars: await fetchGithubStars(
+      skill.repoUrl,
+      skill.githubStars,
+      async (stars) => {
+        await db.update(skillsTable)
+          .set({ githubStars: stars })
+          .where(eq(skillsTable.skillId, skill.skillId));
+      },
+    ),
+  });
+  const enrichedSkills = await Promise.all(skills.map(async (skill) => {
+    return Promise.race([
+      enrichSkill(skill),
+      new Promise<typeof skill>((resolve) => {
+        setTimeout(() => resolve(skill), GITHUB_STARS_RESPONSE_BUDGET_MS);
+      }),
+    ]);
+  }));
+  res.json({ skills: enrichedSkills, ...marketPaginationMeta(total, page, limit) });
 });
 
 // GET /api/skills/check-duplicate?repo=owner/repo/tree/ref/path

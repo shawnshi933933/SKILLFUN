@@ -21,7 +21,7 @@ export interface SkillCardData {
   tags?:             string[];
   mcpToolName?:      string;
   bundleCount?:      number;
-  githubStars?:      number;
+  githubStars?:      number | null;
   creatorAddress?:   string;
 }
 
@@ -107,17 +107,26 @@ export default function SkillCard({ skill }: { skill: SkillCardData }) {
                 {bundleCount > 0 ? bundleCount : <span className="text-muted-foreground font-normal text-xs">—</span>}
               </div>
             </div>
-            {skill.githubStars !== undefined && (
-              <div className="text-center">
-                <div className="text-xs text-muted-foreground mb-0.5">Stars</div>
-                <div className="flex items-center gap-1 tabular-nums text-sm font-semibold text-yellow-500 justify-center">
-                  <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                  {skill.githubStars >= 1000
+            <div className="text-center">
+              <div className="text-xs text-muted-foreground mb-0.5">Stars</div>
+              <div
+                className={`flex items-center gap-1 tabular-nums text-sm font-semibold justify-center ${
+                  skill.githubStars == null ? "text-muted-foreground" : "text-yellow-500"
+                }`}
+                title={skill.githubStars == null ? "GitHub stars unavailable" : undefined}
+              >
+                <Star className={`w-3 h-3 ${
+                  skill.githubStars == null
+                    ? "text-muted-foreground"
+                    : "fill-yellow-400 text-yellow-400"
+                }`} />
+                {skill.githubStars == null
+                  ? "—"
+                  : skill.githubStars >= 1000
                     ? `${(skill.githubStars / 1000).toFixed(1)}k`
                     : skill.githubStars}
-                </div>
               </div>
-            )}
+            </div>
             <div className="text-right">
               <div className="text-xs text-muted-foreground mb-0.5">Invocations</div>
               <div className="flex items-center gap-1 text-accent tabular-nums text-sm justify-end">

@@ -50,8 +50,8 @@ export interface DbSkill {
   /** Number of bundles this skill is included in (server-computed) */
   bundleCount?:      number;
   invocationCount?:  number;
-  /** GitHub repository star count (server-fetched, cached 1 h) */
-  githubStars?:  number;
+  /** GitHub repository star count, or null when GitHub data is unavailable */
+  githubStars:  number | null;
 }
 
 export interface DbBundle {
