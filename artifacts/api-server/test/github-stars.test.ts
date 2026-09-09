@@ -4,6 +4,7 @@ import {
   clearGithubStarsCacheForTests,
   extractOwnerRepo,
   fetchGithubStars,
+  fetchGithubStarsDetails,
   getGithubStarsCacheTtlForTests,
   getGithubStarsMaxConcurrencyForTests,
 } from "../src/services/github-stars.ts";
@@ -62,6 +63,37 @@ test("falls back to a stored database value when GitHub fails", async () => {
     async () => new Response("unavailable", { status: 503 }),
   );
   assert.equal(stars, 17);
+});
+
+test("marks a stored value as cached and preserves its last successful update time", async () => {
+  const updatedAt = new Date("2026-09-01T12:00:00.000Z");
+  const result = await fetchGithubStarsDetails(
+    "owner/stored-repo",
+    17,
+    updatedAt,
+    async () => {},
+    async () => new Response("unavailable", { status: 503 }),
+  );
+  assert.deepEqual(result, {
+    stars: 17,
+    updatedAt: updatedAt.getTime(),
+    isCached: true,
+  });
+});
+
+test("reports unavailable without inventing zero or an update time", async () => {
+  const result = await fetchGithubStarsDetails(
+    "owner/new-repo",
+    null,
+    null,
+    async () => {},
+    async () => new Response("rate limited", { status: 403 }),
+  );
+  assert.deepEqual(result, {
+    stars: null,
+    updatedAt: null,
+    isCached: false,
+  });
 });
 
 test("reuses a successful cached value without a second request", async () => {

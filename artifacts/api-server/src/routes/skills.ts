@@ -25,7 +25,7 @@ import {
   hashSkillContent,
 } from "../services/skill-source-identity.js";
 import { marketPaginationMeta, parseMarketPagination, parseMarketSort, parseMarketTags } from "../services/market-pagination.js";
-import { fetchGithubStars } from "../services/github-stars.js";
+import { fetchGithubStarsDetails, type GithubStarsResult } from "../services/github-stars.js";
 
 const SKILL_NFT_ADDRESS = getAddresses(16661).SkillNFT.toLowerCase();
 
@@ -53,14 +53,14 @@ async function getConfirmedSkillsForDuplicateCheck() {
 const GITHUB_STARS_RESPONSE_BUDGET_MS = 2500;
 
 async function withGithubStarsResponseBudget(
-  starsPromise: Promise<number | null>,
-  fallback: number | null,
-): Promise<number | null> {
+  starsPromise: Promise<GithubStarsResult>,
+  fallback: GithubStarsResult,
+): Promise<GithubStarsResult> {
   let timeout: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
       starsPromise,
-      new Promise<number | null>((resolve) => {
+      new Promise<GithubStarsResult>((resolve) => {
         timeout = setTimeout(() => resolve(fallback), GITHUB_STARS_RESPONSE_BUDGET_MS);
       }),
     ]);
@@ -183,18 +183,24 @@ router.get("/skills/:id", async (req, res) => {
     return;
   }
 
-  const githubStarsPromise = fetchGithubStars(
+  const githubStarsPromise = fetchGithubStarsDetails(
     skill.repoUrl,
     skill.githubStars,
+    skill.githubStarsUpdatedAt,
     async (stars) => {
+      const refreshedAt = new Date();
       await db.update(skillsTable)
-        .set({ githubStars: stars })
+        .set({ githubStars: stars, githubStarsUpdatedAt: refreshedAt })
         .where(eq(skillsTable.skillId, skill.skillId));
     },
   );
-  const githubStars = await withGithubStarsResponseBudget(
+  const githubStarsResult = await withGithubStarsResponseBudget(
     githubStarsPromise,
-    skill.githubStars,
+    {
+      stars: skill.githubStars,
+      updatedAt: skill.githubStarsUpdatedAt?.getTime() ?? null,
+      isCached: skill.githubStars !== null,
+    },
   );
 
   let onChain = null;
@@ -206,7 +212,17 @@ router.get("/skills/:id", async (req, res) => {
     }
   }
 
-  res.json({ skill: { ...skill, githubStars }, onChain });
+  res.json({
+    skill: {
+      ...skill,
+      githubStars: githubStarsResult.stars,
+      githubStarsUpdatedAt: githubStarsResult.updatedAt === null
+        ? null
+        : new Date(githubStarsResult.updatedAt).toISOString(),
+      githubStarsCached: githubStarsResult.isCached,
+    },
+    onChain,
+  });
 });
 
 // GET /api/skills/:id/bundles — return bundles that contain this skill

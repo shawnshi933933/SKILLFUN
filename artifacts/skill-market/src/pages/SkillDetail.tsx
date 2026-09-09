@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Bot, Lock, Shield, Clock, ArrowLeft, Hash, Zap, User,
   ExternalLink, Loader2, AlertCircle, CheckCircle2,
-  Github, Database, FileCode2, Download, KeyRound, RefreshCw, Layers,
+  Github, Database, FileCode2, Download, KeyRound, RefreshCw, Layers, Star,
 } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
@@ -93,6 +93,15 @@ export default function SkillDetail() {
   // Live stats are the sole source of truth — no static meta fallback
   const invocations  = statsData?.invocations ?? 0;
   const revenueW0G   = statsData?.revenueW0G ?? 0;
+  const githubStarsUpdatedAt = skill.githubStarsUpdatedAt
+    ? new Date(skill.githubStarsUpdatedAt)
+    : null;
+  const githubStarsUpdatedLabel = githubStarsUpdatedAt && !Number.isNaN(githubStarsUpdatedAt.getTime())
+    ? githubStarsUpdatedAt.toLocaleString([], {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : null;
 
   const isMinted  = skill.mintStatus === "minted" || skill.mintStatus === "claimed";
   const isClaimed = skill.mintStatus === "claimed";
@@ -239,6 +248,20 @@ export default function SkillDetail() {
                     <div className="font-semibold tabular-nums text-sm">{stat.value}</div>
                   </div>
                 ))}
+                <div className="bg-card border border-border rounded-xl p-3">
+                  <div className="flex items-center gap-1 text-xs text-muted-foreground mb-0.5">
+                    <Star className="w-3 h-3" />
+                    GitHub Stars
+                  </div>
+                  <div className="font-semibold tabular-nums text-sm">
+                    {skill.githubStars === null ? "Unavailable" : skill.githubStars.toLocaleString()}
+                  </div>
+                  <div className="mt-1 text-[11px] leading-tight text-muted-foreground">
+                    {githubStarsUpdatedLabel
+                      ? `${skill.githubStarsCached ? "Cached · " : "Updated "}${githubStarsUpdatedLabel}`
+                      : "No successful update yet"}
+                  </div>
+                </div>
               </div>
             </div>
         </div>

@@ -52,6 +52,10 @@ export interface DbSkill {
   invocationCount?:  number;
   /** GitHub repository star count, or null when GitHub data is unavailable */
   githubStars:  number | null;
+  /** ISO timestamp of the last successful GitHub Stars fetch */
+  githubStarsUpdatedAt: string | null;
+  /** True when a failed or timed-out refresh fell back to the stored value */
+  githubStarsCached?: boolean;
 }
 
 export interface DbBundle {

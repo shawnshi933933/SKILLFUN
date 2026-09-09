@@ -7,6 +7,12 @@ type CachedStars = {
 
 type PersistStars = (stars: number) => Promise<unknown>;
 
+export type GithubStarsResult = {
+  stars: GithubStars;
+  updatedAt: number | null;
+  isCached: boolean;
+};
+
 const githubStarsCache = new Map<string, CachedStars>();
 const GITHUB_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 const GITHUB_FAILURE_CACHE_TTL = 60 * 1000;
@@ -43,15 +49,37 @@ export async function fetchGithubStars(
   persistStars: PersistStars,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GithubStars> {
+  const result = await fetchGithubStarsDetails(
+    repoUrl,
+    dbStars,
+    null,
+    persistStars,
+    fetchImpl,
+  );
+  return result.stars;
+}
+
+export async function fetchGithubStarsDetails(
+  repoUrl: string,
+  dbStars: number | null | undefined,
+  dbUpdatedAt: Date | null | undefined,
+  persistStars: PersistStars,
+  fetchImpl: typeof fetch = fetch,
+): Promise<GithubStarsResult> {
   const ownerRepo = extractOwnerRepo(repoUrl);
-  if (!ownerRepo) return dbStars ?? null;
+  const storedUpdatedAt = dbUpdatedAt?.getTime() ?? null;
+  if (!ownerRepo) {
+    return { stars: dbStars ?? null, updatedAt: storedUpdatedAt, isCached: dbStars != null };
+  }
 
   const cached = githubStarsCache.get(ownerRepo);
   const cacheTtl = cached?.stars === null
     ? GITHUB_FAILURE_CACHE_TTL
     : GITHUB_CACHE_TTL;
   if (cached && Date.now() - cached.fetchedAt < cacheTtl) {
-    return cached.stars ?? dbStars ?? null;
+    return cached.stars === null
+      ? { stars: dbStars ?? null, updatedAt: storedUpdatedAt, isCached: dbStars != null }
+      : { stars: cached.stars, updatedAt: cached.fetchedAt, isCached: false };
   }
 
   const stars = await getOrStartGithubRefresh(ownerRepo, fetchImpl);
@@ -59,8 +87,10 @@ export async function fetchGithubStars(
     await persistStars(stars).catch(() => {
       // The current response remains correct even if this best-effort cache write fails.
     });
+    const updatedAt = githubStarsCache.get(ownerRepo)?.fetchedAt ?? Date.now();
+    return { stars, updatedAt, isCached: false };
   }
-  return stars ?? dbStars ?? null;
+  return { stars: dbStars ?? null, updatedAt: storedUpdatedAt, isCached: dbStars != null };
 }
 
 function getOrStartGithubRefresh(
