@@ -25,7 +25,7 @@ import {
 import {
   createRankedMintRun, dryRunRankedMint, executeRankedMint, pauseRankedMint,
   failRankedMintRun, getRankedMintDetail, getRankedMintOverview, rankedMintReport,
-  RankedMintActionConflictError, reconcileRankedMintRun, retryRankedMintCandidate, retryRankedMintRun,
+  RankedMintActionConflictError, reconcileRankedMintRun, recoverRankedMintDryRun, retryRankedMintCandidate, retryRankedMintRun,
   setRankedMintCandidateFutureExclusion,
 } from "../services/ranked-mint.js";
 
@@ -107,11 +107,16 @@ router.post("/admin/ranked-mint/runs", rankedMintSessionMiddleware, async (req, 
 router.post("/admin/ranked-mint/runs/:id/dry-run", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
   const runId = req.params.id as string;
-  void dryRunRankedMint(runId).catch(async err => {
-    logger.error({ err, runId }, "ranked dry run failed");
-    await failRankedMintRun(runId, err).catch(recordErr => logger.error({ err: recordErr, runId }, "failed to persist ranked dry run error"));
-  });
+  void dryRunRankedMint(runId).catch(err => recordRankedWorkerFailure(runId, err, "dry run"));
   res.status(202).json({ run: await getRankedMintDetail(runId) });
+});
+router.post("/admin/ranked-mint/runs/:id/dry-run/recover", rankedMintSessionMiddleware, async (req, res) => {
+  if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");
+  try {
+    res.status(202).json({ run: await recoverRankedMintDryRun(req.params.id as string) });
+  } catch (e) {
+    apiError(res, e instanceof RankedMintActionConflictError ? ErrorCode.CONFLICT : ErrorCode.RPC_ERROR, (e as Error).message);
+  }
 });
 router.post("/admin/ranked-mint/runs/:id/start-sample", rankedMintSessionMiddleware, async (req, res) => {
   if (!await isGovernanceAdminWallet(req.walletAddress)) return void apiError(res, ErrorCode.FORBIDDEN, "Governance admin access required");

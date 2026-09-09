@@ -795,6 +795,8 @@ export interface RankedMintRunSummary {
   reservedW0G: string;
   remainingW0G: string;
   error?: string;
+  dryRunRecoverable: boolean;
+  leaseUntil?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -868,6 +870,8 @@ export const rankedMintApi = {
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}`),
   dryRun: (id: string) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/dry-run`, { method: "POST" }),
+  recoverDryRun: (id: string) =>
+    apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/dry-run/recover`, { method: "POST" }),
   startSample: (id: string, sampleSize = 1) =>
     apiFetch<{ run: RankedMintRunDetail }>(`/admin/ranked-mint/runs/${id}/start-sample`, {
       method: "POST",

@@ -204,7 +204,7 @@ export default function AdminRankedMint() {
     }
   };
 
-  const handleAction = async (action: "dryRun" | "startSample" | "continueRun" | "pauseRun" | "retryRun" | "reconcileRun") => {
+  const handleAction = async (action: "dryRun" | "recoverDryRun" | "startSample" | "continueRun" | "pauseRun" | "retryRun" | "reconcileRun") => {
     if (!selectedRunId) return;
     try {
       setActionLoading(action);
@@ -433,6 +433,11 @@ export default function AdminRankedMint() {
                   <p className="text-xs text-muted-foreground font-medium">
                     Source: <span className="text-foreground">{runDetail.source}</span> · Started: {new Date(runDetail.createdAt).toLocaleString()}
                   </p>
+                   {runDetail.dryRunRecoverable && (
+                     <p className="mt-2 max-w-2xl text-xs font-medium text-red-600">
+                       This dry run has no active lease and is no longer making progress. Recover it to continue from the unfinished candidate.
+                     </p>
+                   )}
                    {runDetail.error && <p className="mt-2 max-w-2xl text-xs font-medium text-amber-600">{runDetail.error}</p>}
                 </div>
                 
@@ -440,6 +445,11 @@ export default function AdminRankedMint() {
                   {runDetail.status === "pending" && (
                     <Button onClick={() => handleAction("dryRun")} disabled={!!actionLoading} size="sm" className="shadow-sm">
                       {actionLoading === "dryRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Beaker className="w-4 h-4 mr-2"/>} Dry Run
+                    </Button>
+                  )}
+                  {runDetail.status === "dry_running" && runDetail.dryRunRecoverable && (
+                    <Button onClick={() => handleAction("recoverDryRun")} disabled={!!actionLoading} size="sm" variant="destructive" className="shadow-sm">
+                      {actionLoading === "recoverDryRun" ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2"/>} Recover Dry Run
                     </Button>
                   )}
                   {runDetail.status === "ready" && (

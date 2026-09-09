@@ -35,6 +35,11 @@ import {
 } from "./tag-vocabulary.js";
 import { rankedMintExecutionStatus } from "./ranked-mint-execution.js";
 import { scanSkillsShApi, scanSkillsShSitemaps } from "./ranked-mint-source.js";
+import {
+  isRankedMintDryRunRecoverable,
+  RANKED_MINT_DRY_RUN_HEARTBEAT_MS,
+  RANKED_MINT_DRY_RUN_LEASE_MS,
+} from "./ranked-mint-dry-run.js";
 
 const SOURCE = "https://skills.sh/";
 const DEFAULT_BUDGET = parseEther("100");
@@ -247,16 +252,39 @@ async function getRepoSnapshot(repo: { owner: string; repo: string; canonical: s
   return cached;
 }
 
-async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$inferSelect) {
+function dryRunWorkerFence(runId: string, workerId: string) {
+  return sql`EXISTS (
+    SELECT 1 FROM ranked_mint_runs AS dry_run
+    WHERE dry_run.id = ${runId}
+      AND dry_run.status = 'dry_running'
+      AND dry_run.worker_id = ${workerId}
+      AND dry_run.lease_until >= now()
+  )`;
+}
+
+async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$inferSelect, workerId?: string) {
   const repo = canonicalRepo(candidate.repoUrl);
-  if (!repo) return skip(candidate, "Repository is not an owner/repo GitHub source");
+  if (!repo) return skip(candidate, "Repository is not an owner/repo GitHub source", "skipped", workerId);
   try {
-    await db.update(rankedMintCandidatesTable).set({ status: "checking", aiStatus: "pending", reason: null, updatedAt: new Date() })
-      .where(eq(rankedMintCandidatesTable.id, candidate.id));
+    const checking = await db.update(rankedMintCandidatesTable).set({
+      status: "checking",
+      aiStatus: "pending",
+      reason: null,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(rankedMintCandidatesTable.id, candidate.id),
+      ...(workerId ? [
+        inArray(rankedMintCandidatesTable.status, ["discovered", "failed"]),
+        dryRunWorkerFence(candidate.runId, workerId),
+      ] : []),
+    )).returning({ id: rankedMintCandidatesTable.id });
+    if (workerId && checking.length === 0) {
+      throw new RankedMintActionConflictError("Dry-run worker lost ownership before checking candidate");
+    }
     const { commit, paths, files } = await getRepoSnapshot(repo);
     const path = selectSkillManifestPath(paths, candidate.skillPath);
     const file = path ? files.get(path) : null;
-    if (!path || !file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit");
+    if (!path || !file) return skip(candidate, "Exact SKILL.md was not found at the frozen commit", "skipped", workerId);
     const licenseResult = resolveLicenseForManifest(files, path);
     const sha = hashSkillContent(file);
     const identity = `${repo.canonical}:${path.toLowerCase()}`;
@@ -274,8 +302,8 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
     ]);
     const canonicalSource = `${repo.canonical}/tree/${commit}/${path.replace(/\/?SKILL\.md$/i, "")}`.replace(/\/$/, "");
     const existingSkill = await db.select({ id: skillsTable.skillId }).from(skillsTable).where(eq(skillsTable.repoUrl, canonicalSource)).limit(1);
-    if (duplicate.length || existingSkill.length) return skip(candidate, "Canonical source already imported");
-    if (duplicateContent.length || existingContent.length) return skip(candidate, "Identical Skill content already imported");
+    if (duplicate.length || existingSkill.length) return skip(candidate, "Canonical source already imported", "skipped", workerId);
+    if (duplicateContent.length || existingContent.length) return skip(candidate, "Identical Skill content already imported", "skipped", workerId);
     let vocabulary: string[];
     try {
       vocabulary = getMarketplaceTagVocabulary();
@@ -284,34 +312,169 @@ async function stageCandidate(candidate: typeof rankedMintCandidatesTable.$infer
       vocabulary = await refreshMarketplaceTagVocabulary("ranked mint worker warm-up");
     }
     const ai = await analyzeSkillContent(file, path, canonicalSource, vocabulary);
-    await db.update(rankedMintCandidatesTable).set({
+    const staged = await db.update(rankedMintCandidatesTable).set({
       repoUrl: canonicalSource, skillPath: path, sourceIdentity: identity, sourceCommit: commit, sourceFile: path,
       contentSha256: sha, license: licenseResult.license,
       licenseUrl: licenseResult.path ? `https://github.com/${repo.owner}/${repo.repo}/blob/${commit}/${licenseResult.path}` : null,
       aiMeta: ai as unknown as Record<string, unknown>, aiStatus: "complete", status: "staged",
       reason: licenseResult.reason, updatedAt: new Date(),
-    }).where(eq(rankedMintCandidatesTable.id, candidate.id));
+    }).where(and(
+      eq(rankedMintCandidatesTable.id, candidate.id),
+      ...(workerId ? [
+        eq(rankedMintCandidatesTable.status, "checking"),
+        dryRunWorkerFence(candidate.runId, workerId),
+      ] : []),
+    )).returning({ id: rankedMintCandidatesTable.id });
+    if (workerId && staged.length === 0) {
+      throw new RankedMintActionConflictError("Dry-run worker lost ownership before staging candidate");
+    }
     if (licenseResult.reason) await addEvent(candidate.runId, "license_warning", licenseResult.reason, candidate.id);
-  } catch (error) { await skip(candidate, `Fail closed: ${error instanceof Error ? error.message : "source validation failed"}`, "failed"); }
+  } catch (error) {
+    if (error instanceof RankedMintActionConflictError) throw error;
+    await skip(candidate, `Fail closed: ${error instanceof Error ? error.message : "source validation failed"}`, "failed", workerId);
+  }
 }
-async function skip(candidate: typeof rankedMintCandidatesTable.$inferSelect, reason: string, status: "skipped" | "failed" = "skipped") {
-  await db.update(rankedMintCandidatesTable).set({ status, reason, aiStatus: status === "failed" ? "failed" : "skipped", updatedAt: new Date() }).where(eq(rankedMintCandidatesTable.id, candidate.id));
+async function skip(
+  candidate: typeof rankedMintCandidatesTable.$inferSelect,
+  reason: string,
+  status: "skipped" | "failed" = "skipped",
+  workerId?: string,
+) {
+  const updated = await db.update(rankedMintCandidatesTable).set({
+    status,
+    reason,
+    aiStatus: status === "failed" ? "failed" : "skipped",
+    updatedAt: new Date(),
+  }).where(and(
+    eq(rankedMintCandidatesTable.id, candidate.id),
+    ...(workerId ? [
+      inArray(rankedMintCandidatesTable.status, ["discovered", "checking"]),
+      dryRunWorkerFence(candidate.runId, workerId),
+    ] : []),
+  )).returning({ id: rankedMintCandidatesTable.id });
+  if (workerId && updated.length === 0) {
+    throw new RankedMintActionConflictError("Dry-run worker lost ownership before recording candidate result");
+  }
   await addEvent(candidate.runId, status, reason, candidate.id);
 }
-export async function dryRunRankedMint(runId: string) {
-  const run = await getRun(runId);
-  if (!["pending", "paused", "ready", "failed", "completed"].includes(run.status)) throw new Error(`Cannot dry-run ${run.status} run`);
-  await db.update(rankedMintRunsTable).set({ status: "dry_running", error: null, updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
-  const candidates = await db.select().from(rankedMintCandidatesTable).where(and(eq(rankedMintCandidatesTable.runId, runId), inArray(rankedMintCandidatesTable.status, ["discovered", "failed"]))).orderBy(asc(rankedMintCandidatesTable.rank));
+
+async function renewDryRunLease(runId: string, workerId: string): Promise<boolean> {
+  const [renewed] = await db.update(rankedMintRunsTable).set({
+    leaseUntil: new Date(Date.now() + RANKED_MINT_DRY_RUN_LEASE_MS),
+    updatedAt: new Date(),
+  }).where(and(
+    eq(rankedMintRunsTable.id, runId),
+    eq(rankedMintRunsTable.status, "dry_running"),
+    eq(rankedMintRunsTable.workerId, workerId),
+    sql`${rankedMintRunsTable.leaseUntil} >= now()`,
+  )).returning({ id: rankedMintRunsTable.id });
+  return Boolean(renewed);
+}
+
+async function runDryRunWorker(runId: string, workerId: string, includeFailed: boolean) {
+  const statuses = includeFailed ? ["discovered", "failed"] as const : ["discovered"] as const;
+  const candidates = await db.select().from(rankedMintCandidatesTable).where(and(
+    eq(rankedMintCandidatesTable.runId, runId),
+    inArray(rankedMintCandidatesTable.status, statuses),
+  )).orderBy(asc(rankedMintCandidatesTable.rank));
   try {
-    for (const candidate of candidates) await stageCandidate(candidate);
-    await db.update(rankedMintRunsTable).set({ status: "ready", updatedAt: new Date() }).where(eq(rankedMintRunsTable.id, runId));
+    for (const candidate of candidates) {
+      if (!await renewDryRunLease(runId, workerId)) {
+        throw new RankedMintActionConflictError("Dry-run lease is no longer owned by this worker");
+      }
+      let heartbeatFailed = false;
+      const heartbeat = setInterval(() => {
+        void renewDryRunLease(runId, workerId)
+          .then(renewed => { if (!renewed) heartbeatFailed = true; })
+          .catch(() => { heartbeatFailed = true; });
+      }, RANKED_MINT_DRY_RUN_HEARTBEAT_MS);
+      try {
+        await stageCandidate(candidate, workerId);
+      } finally {
+        clearInterval(heartbeat);
+      }
+      if (heartbeatFailed || !await renewDryRunLease(runId, workerId)) {
+        throw new RankedMintActionConflictError("Dry-run heartbeat failed or lease expired");
+      }
+    }
+    const [completed] = await db.update(rankedMintRunsTable).set({
+      status: "ready",
+      workerId: null,
+      leaseUntil: null,
+      updatedAt: new Date(),
+    }).where(and(
+      eq(rankedMintRunsTable.id, runId),
+      eq(rankedMintRunsTable.status, "dry_running"),
+      eq(rankedMintRunsTable.workerId, workerId),
+    )).returning({ id: rankedMintRunsTable.id });
+    if (!completed) throw new RankedMintActionConflictError("Dry-run lease was lost before completion");
     await addEvent(runId, "dry_run_complete", `Checked ${candidates.length} candidates; no transactions were sent`);
     return getRun(runId);
   } catch (error) {
-    await failRankedMintRun(runId, error);
+    if (!(error instanceof RankedMintActionConflictError)) {
+      await db.update(rankedMintRunsTable).set({
+        status: "failed",
+        error: error instanceof Error ? error.message : "Dry run failed",
+        workerId: null,
+        leaseUntil: null,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(rankedMintRunsTable.id, runId),
+        eq(rankedMintRunsTable.status, "dry_running"),
+        eq(rankedMintRunsTable.workerId, workerId),
+      ));
+    }
     throw error;
   }
+}
+
+export async function dryRunRankedMint(runId: string) {
+  const workerId = crypto.randomUUID();
+  const leaseUntil = new Date(Date.now() + RANKED_MINT_DRY_RUN_LEASE_MS);
+  const acquired = await db.execute(sql`
+    UPDATE ranked_mint_runs
+    SET status = 'dry_running', worker_id = ${workerId}, lease_until = ${leaseUntil},
+        error = NULL, updated_at = now()
+    WHERE id = ${runId}
+      AND status IN ('pending', 'paused', 'ready', 'failed', 'completed')
+    RETURNING id
+  `);
+  if (!(acquired as unknown as { rows?: unknown[] }).rows?.length) {
+    throw new RankedMintActionConflictError("Run cannot start a dry run, or another worker already owns it");
+  }
+  return runDryRunWorker(runId, workerId, true);
+}
+
+export async function recoverRankedMintDryRun(runId: string) {
+  const workerId = crypto.randomUUID();
+  const leaseUntil = new Date(Date.now() + RANKED_MINT_DRY_RUN_LEASE_MS);
+  const acquired = await db.execute(sql`
+    UPDATE ranked_mint_runs
+    SET worker_id = ${workerId}, lease_until = ${leaseUntil}, error = NULL, updated_at = now()
+    WHERE id = ${runId}
+      AND status = 'dry_running'
+      AND (lease_until IS NULL OR lease_until < now())
+    RETURNING id
+  `);
+  if (!(acquired as unknown as { rows?: unknown[] }).rows?.length) {
+    throw new RankedMintActionConflictError("Dry run is active, already recovering, or is not recoverable");
+  }
+  const reset = await db.update(rankedMintCandidatesTable).set({
+    status: "discovered",
+    aiStatus: "pending",
+    reason: null,
+    updatedAt: new Date(),
+  }).where(and(
+    eq(rankedMintCandidatesTable.runId, runId),
+    eq(rankedMintCandidatesTable.status, "checking"),
+    dryRunWorkerFence(runId, workerId),
+  )).returning({ id: rankedMintCandidatesTable.id });
+  if (!await renewDryRunLease(runId, workerId)) {
+    throw new RankedMintActionConflictError("Dry-run recovery lease expired before stale candidates were reset");
+  }
+  await addEvent(runId, "dry_run_recovered", `Recovered ${reset.length} stale checking candidate(s); completed results were preserved`);
+  void runDryRunWorker(runId, workerId, false).catch(() => undefined);
+  return getRankedMintDetail(runId);
 }
 
 async function refetchFrozen(candidate: typeof rankedMintCandidatesTable.$inferSelect): Promise<string> {
@@ -834,6 +997,8 @@ function summarize(run: typeof rankedMintRunsTable.$inferSelect, candidates: (ty
       ? BigInt(run.budgetLimitWei) - BigInt(run.spentWei) - BigInt(run.reservedWei)
       : 0n).toString(),
     error: run.error ?? undefined,
+    dryRunRecoverable: isRankedMintDryRunRecoverable(run),
+    leaseUntil: run.leaseUntil?.toISOString(),
     createdAt: run.createdAt.toISOString(), updatedAt: run.updatedAt.toISOString(),
   };
 }
