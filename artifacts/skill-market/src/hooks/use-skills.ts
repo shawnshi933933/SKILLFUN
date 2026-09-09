@@ -1,5 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { skillsApi, bundlesApi, chainApi, authApi, proofsApi, leaderboardApi, statsApi } from "@/lib/api";
+import { syncSkillStarsInListCache } from "@/lib/skill-stars-cache";
 
 // ---------------------------------------------------------------------------
 // Skills
@@ -14,12 +16,30 @@ export function useSkills(params?: Parameters<typeof skillsApi.list>[0]) {
 }
 
 export function useSkill(id: string | undefined) {
-  return useQuery({
+  const queryClient = useQueryClient();
+  const query = useQuery({
     queryKey: ["skill", id],
     queryFn: () => skillsApi.get(id!),
     enabled: !!id,
     staleTime: 30_000,
   });
+
+  const skill = query.data?.skill;
+  useEffect(() => {
+    if (!skill) return;
+    queryClient.setQueriesData(
+      { queryKey: ["skills"] },
+      (current) => syncSkillStarsInListCache(current, skill),
+    );
+  }, [
+    queryClient,
+    skill?.skillId,
+    skill?.githubStars,
+    skill?.githubStarsUpdatedAt,
+    skill?.githubStarsCached,
+  ]);
+
+  return query;
 }
 
 // ---------------------------------------------------------------------------
