@@ -4,7 +4,6 @@ export default function S02Generations() {
       <div className="absolute left-0 top-0 bottom-0 w-[0.35vw] bg-primary" />
       <div className="absolute left-0 right-0 top-0 h-[0.18vh] bg-[linear-gradient(90deg,#6d35f2,#22d3ee,transparent)]" />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_55%_55%_at_50%_58%,rgba(109,53,242,0.13),transparent_68%)]" />
-
       <div className="relative z-10">
         <div className="font-display font-semibold text-[1.5vw] tracking-[0.2em] uppercase text-[#22d3ee]">
           Three generations of AI Skills
@@ -13,7 +12,6 @@ export default function S02Generations() {
           From static files to an <span className="text-[#8f63ff]">Agent economy.</span>
         </div>
       </div>
-
       <div className="absolute left-[6vw] right-[6vw] top-[25vh] bottom-[5vh] z-10 flex items-stretch gap-[2.5vw]">
 
         {/* V1.0 */}
@@ -129,7 +127,7 @@ export default function S02Generations() {
           </div>
 
           <div className="mt-auto pt-[2vh] border-t border-[#0ea5e9]/35">
-            <div className="text-[1.7vw] font-display font-bold text-[#bae6fd]">Connections to rent</div>
+            <div className="text-[1.7vw] font-display font-bold text-[#bae6fd]">Connections</div>
             <div className="text-[1.5vw] text-[#69bde2] mt-[0.5vh]">Useful, but platform-owned.</div>
           </div>
 
