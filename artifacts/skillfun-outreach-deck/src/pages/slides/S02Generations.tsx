@@ -261,7 +261,6 @@ export default function S02Generations() {
                 <div className="text-[1.5vw] text-[#c4b5fd] mt-[0.2vh]">Owned by people. Used by Agents.</div>
               </div>
               <div className="flex flex-col items-end gap-[0.5vh] text-[1.5vw] font-bold text-[#d8b4fe] tracking-[0.06em]">
-                <span>PAID PER CALL</span>
               </div>
             </div>
           </div>
