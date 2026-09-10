@@ -76,42 +76,82 @@ export default function S07Flywheel() {
         <div className="font-display text-[2vw] text-[#7760b6] leading-none mt-[0.2vh]">↓</div>
       </div>
 
-      <div className="absolute left-[66vw] top-[27vh] z-10 w-[14vw] rounded-[0.9vw] bg-[#171927]/95 border border-[#3e4164] px-[0.8vw] py-[1.3vh] text-center">
-        <div className="font-display font-semibold text-[1.65vw] text-[#aeb0c6]">Curators</div>
-        <div className="text-[1.5vw] text-[#777b91] mt-[0.3vh]">Bundle & Earn</div>
-      </div>
+      <div className="absolute left-[50vw] top-[27vh] z-[5] w-[43vw] h-[64vh]">
+        <svg
+          viewBox="0 0 900 640"
+          className="absolute inset-0 w-full h-full"
+          aria-hidden="true"
+        >
+          <defs>
+            <marker id="purpleArrow" markerWidth="14" markerHeight="14" refX="11" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M 0 0 L 14 7 L 0 14 Z" fill="#8a5cff" />
+            </marker>
+            <marker id="cyanArrow" markerWidth="14" markerHeight="14" refX="11" refY="7" orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M 0 0 L 14 7 L 0 14 Z" fill="#24c8ef" />
+            </marker>
+            <radialGradient id="bundleGlow" cx="38%" cy="32%" r="70%">
+              <stop offset="0%" stopColor="#56309d" stopOpacity="0.95" />
+              <stop offset="56%" stopColor="#291458" stopOpacity="0.92" />
+              <stop offset="100%" stopColor="#130b2a" stopOpacity="0.96" />
+            </radialGradient>
+          </defs>
 
-      <svg
-        viewBox="0 0 1000 700"
-        className="absolute left-[51vw] top-[27vh] z-[5] w-[45vw] h-[63vh]"
-        aria-hidden="true"
-      >
-        <ellipse cx="505" cy="340" rx="285" ry="230" fill="none" stroke="#8d68e6" strokeWidth="3" strokeDasharray="10 10" opacity="0.75" />
-        <path d="M 756 225 C 862 315, 847 466, 704 545" fill="none" stroke="#20bde7" strokeWidth="3" strokeDasharray="11 11" opacity="0.9" />
-        <path d="M 698 545 l 25 -4 l -13 22 z" fill="#20bde7" opacity="0.9" />
-        <path d="M 302 500 C 205 414, 199 283, 290 206" fill="none" stroke="#8d68e6" strokeWidth="3" strokeDasharray="10 10" opacity="0.8" />
-      </svg>
+          <path
+            d="M 456 88 C 318 76 198 168 190 304 C 180 443 289 520 442 524 C 561 527 651 469 687 382"
+            fill="none"
+            stroke="#8a5cff"
+            strokeWidth="3"
+            strokeDasharray="12 10"
+            markerEnd="url(#purpleArrow)"
+            opacity="0.85"
+          />
+          <path
+            d="M 491 87 C 633 96 726 196 722 317 C 719 421 654 503 547 549"
+            fill="none"
+            stroke="#24c8ef"
+            strokeWidth="3"
+            strokeDasharray="12 10"
+            markerEnd="url(#cyanArrow)"
+            opacity="0.95"
+          />
+          <path
+            d="M 449 527 C 479 542 503 548 541 550"
+            fill="none"
+            stroke="#8a5cff"
+            strokeWidth="3"
+            strokeDasharray="12 10"
+            markerEnd="url(#purpleArrow)"
+            opacity="0.8"
+          />
+          <circle cx="458" cy="320" r="132" fill="url(#bundleGlow)" stroke="#7040ce" strokeWidth="2" />
+          <circle cx="458" cy="320" r="147" fill="none" stroke="#7b4dd2" strokeWidth="1" opacity="0.22" />
+        </svg>
 
-      <div className="absolute left-[68.5vw] top-[45vh] z-10 w-[13vw] h-[13vw] rounded-full bg-[radial-gradient(circle_at_35%_30%,#4b2b8e_0%,#25134f_48%,#150d30_100%)] border border-[#7c4de0] flex items-center justify-center shadow-[0_0_6vw_rgba(102,54,216,0.5)]">
-        <div className="text-center">
-          <div className="font-display font-bold text-[2.7vw] text-[#955aff]">Bundle</div>
-          <div className="text-[1.5vw] text-[#77718a] mt-[0.5vh]">distribution hub</div>
+        <div className="absolute left-[50%] top-0 z-10 w-[14vw] -translate-x-1/2 rounded-[0.9vw] bg-[#171927]/95 border border-[#3e4164] px-[0.8vw] py-[1.25vh] text-center">
+          <div className="font-display font-semibold text-[1.65vw] text-[#aeb0c6]">Curators</div>
+          <div className="text-[1.5vw] text-[#777b91] mt-[0.25vh]">Bundle & Earn</div>
         </div>
-      </div>
 
-      <div className="absolute left-[52vw] top-[50vh] z-10 w-[11.5vw] rounded-[0.9vw] bg-[#171729]/95 border border-[#4f3e78] px-[0.7vw] py-[1.4vh] text-center">
-        <div className="font-display font-semibold text-[1.6vw] text-[#aa8bf2]">Stakers</div>
-        <div className="text-[1.5vw] text-[#77758c] mt-[0.3vh]">Back & Signal</div>
-      </div>
+        <div className="absolute left-[50%] top-[29%] z-10 w-[13.5vw] h-[13.5vw] -translate-x-1/2 rounded-full flex items-center justify-center">
+          <div className="text-center">
+            <div className="font-display font-bold text-[2.7vw] text-[#955aff]">Bundle</div>
+            <div className="text-[1.5vw] text-[#77718a] mt-[0.5vh]">distribution hub</div>
+          </div>
+        </div>
 
-      <div className="absolute right-[4.2vw] top-[50vh] z-10 w-[11.5vw] rounded-[0.9vw] bg-[#10262e]/95 border border-[#176076] px-[0.7vw] py-[1.4vh] text-center">
-        <div className="font-display font-semibold text-[1.6vw] text-[#32c6ed]">Agents</div>
-        <div className="text-[1.5vw] text-[#6d8790] mt-[0.3vh]">Invoke & Pay</div>
-      </div>
+        <div className="absolute left-0 top-[39%] z-10 w-[11.5vw] rounded-[0.9vw] bg-[#171729]/95 border border-[#4f3e78] px-[0.7vw] py-[1.4vh] text-center">
+          <div className="font-display font-semibold text-[1.6vw] text-[#aa8bf2]">Stakers</div>
+          <div className="text-[1.5vw] text-[#77758c] mt-[0.3vh]">Back & Signal</div>
+        </div>
 
-      <div className="absolute left-[64.5vw] top-[82vh] z-10 w-[17vw] rounded-[0.9vw] bg-[#0d252d]/95 border border-[#14576a] px-[1.2vw] py-[1.2vh] text-center">
-        <div className="font-display font-semibold text-[1.65vw] text-[#2dc7ee]">Revenue Split</div>
-        <div className="text-[1.5vw] text-[#69848d] mt-[0.2vh]">ERC-7853 auto-settle</div>
+        <div className="absolute right-0 top-[39%] z-10 w-[11.5vw] rounded-[0.9vw] bg-[#10262e]/95 border border-[#176076] px-[0.7vw] py-[1.4vh] text-center">
+          <div className="font-display font-semibold text-[1.6vw] text-[#32c6ed]">Agents</div>
+          <div className="text-[1.5vw] text-[#6d8790] mt-[0.3vh]">Invoke & Pay</div>
+        </div>
+
+        <div className="absolute left-[50%] bottom-0 z-10 w-[17vw] -translate-x-1/2 rounded-[0.9vw] bg-[#0d252d]/95 border border-[#14576a] px-[1.2vw] py-[1.35vh] text-center">
+          <div className="font-display font-semibold text-[1.65vw] text-[#2dc7ee]">Revenue Split</div>
+        </div>
       </div>
 
       <div className="absolute right-[3.2vw] bottom-[3.3vh] z-20 flex items-center gap-[1vw]">
