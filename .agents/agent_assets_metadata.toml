@@ -176,3 +176,9 @@ mtime_ms = 1789028669120
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:013c0644-25f8-44f8-be70-641aa4420c86/a6a843be-fa90-417e-8387-d8e2d349f51c/655616e4-44c2-479d-87bb-c41ea87c619a"
 storage_version_token = "1789028700660339"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "xXIxtfcIDNxCBBLM9APAL"
+uri = "file://.local/outputs/SKILLFUN-OUTREACH-DECK.pptx"
+type = "slides"
+title = "SKILLFUN OUTREACH DECK.pptx"
