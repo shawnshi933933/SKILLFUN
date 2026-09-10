@@ -13,7 +13,7 @@
     "filepath": "src/pages/slides/S02Generations.tsx",
     "title": "Three Generations of AI Skills",
     "description": "From discovery to connection to ownership",
-    "speakerNotes": "- SkillHub made Skills discoverable.\n- MCP markets made Skills connectable.\n- SkillFun makes them ownable, bundleable, and monetizable."
+    "speakerNotes": "- Generation 1: SkillHub made Skills discoverable through static, unmonetized directories.\n- Generation 2: MCP markets made Skills connectable, but centralized the hub and kept revenue platform-owned.\n- Generation 3 is Agent Native: SkillFun makes Skills ownable as ERC-7857 NFTs, combinable into Bundles, and instantly monetizable via x402 pay-per-call. Agents execute, value flows straight to creators."
   },
   {
     "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90603",
