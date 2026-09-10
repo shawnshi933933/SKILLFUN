@@ -5,7 +5,7 @@ export default function S01Cover() {
     <div className="w-screen h-screen overflow-hidden relative bg-[#f7f7fb] font-body">
       <div className="absolute right-0 top-0 w-[58vw] h-screen overflow-hidden">
         <img
-          src={base + "skillfun-agent-cover.png"}
+          src={base + "skillfun-agent-cover-robot.png"}
           crossOrigin="anonymous"
           className="absolute inset-0 w-full h-full object-cover object-center"
           alt="Virtual agent combining Skills into a programmable Bundle"
