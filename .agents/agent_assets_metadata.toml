@@ -155,3 +155,24 @@ uri = "file://.local/outputs/SKILLFUN-MARKET-DECK.pdf"
 type = "pdf"
 title = "SKILLFUN MARKET DECK.pdf"
 logical_id = "0234d3e0-5b6b-47a0-b935-5eee4e0e28ba"
+
+[[outputs]]
+id = "pxDzQl9oDB6pnaRQQ1UQT"
+uri = "file://.local/outputs/SKILLFUN-OUTREACH-DECK.pdf"
+type = "pdf"
+title = "SKILLFUN OUTREACH DECK.pdf"
+logical_id = "ac3a40f8-8421-4635-9e23-dd3721ead171"
+
+[[outputs]]
+id = "agGJ2ZlZqeASp2Xewmu8E"
+uri = "file://.local/outputs/SkillFun-Outreach-Deck-clean-cover.pdf"
+type = "pdf"
+title = "SkillFun Outreach Deck — Clean Cover (PDF)"
+description = "Verified PDF export with the cover gradient band removed."
+logical_id = "a6a843be-fa90-417e-8387-d8e2d349f51c"
+content_hash = "sha256:ce12158fd321fd2d4bb72b69dbdbadf7809a349467d5deb8aed3ac44dc084483"
+size = 1850791
+mtime_ms = 1789028669120
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:013c0644-25f8-44f8-be70-641aa4420c86/a6a843be-fa90-417e-8387-d8e2d349f51c/655616e4-44c2-479d-87bb-c41ea87c619a"
+storage_version_token = "1789028700660339"
+content_type = "application/pdf"

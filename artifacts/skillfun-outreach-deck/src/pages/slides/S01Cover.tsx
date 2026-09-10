@@ -3,16 +3,12 @@ const base = import.meta.env.BASE_URL;
 export default function S01Cover() {
   return (
     <div className="w-screen h-screen overflow-hidden relative bg-[#f7f7fb] font-body">
-      <div className="absolute right-0 top-0 w-[58vw] h-screen overflow-hidden">
-        <img
-          src={base + "skillfun-agent-cover-robot.png"}
-          crossOrigin="anonymous"
-          className="absolute inset-0 w-full h-full object-cover object-center"
-          alt="Virtual agent combining Skills into a programmable Bundle"
-        />
-        <div className="absolute inset-0 bg-[linear-gradient(90deg,#f7f7fb_0%,rgba(247,247,251,0.7)_10%,transparent_38%)]" />
-      </div>
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_58%_51%,rgba(109,53,242,0.1),transparent_31%)]" />
+      <img
+        src={base + "skillfun-agent-cover-robot-flat.png"}
+        crossOrigin="anonymous"
+        className="absolute inset-0 w-full h-full object-cover"
+        alt="Virtual agent combining Skills into a programmable Bundle"
+      />
 
       <div className="absolute left-[5.5vw] top-[6vh] flex items-center gap-[1vw] z-10">
         <img
