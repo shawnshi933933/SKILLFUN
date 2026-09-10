@@ -119,33 +119,39 @@ id = "1bI6qw_nP-kzDKfdNayK6"
 uri = "file://.local/outputs/SKILL-MARKET.pdf"
 type = "pdf"
 title = "SKILL MARKET.pdf"
+logical_id = "a81cdb5a-8126-462a-8fd3-71d7a0e0fab9"
 
 [[outputs]]
 id = "J04zNWBWGoIvp9y-ukfbx"
 uri = "file://.local/outputs/SKILL-MARKET.pptx"
 type = "slides"
 title = "SKILL MARKET.pptx"
+logical_id = "2c9fe59c-0d97-47c3-b12c-39045d038e1f"
 
 [[outputs]]
 id = "8Jr5xBz0JjIz1Kofk9vr5"
 uri = "file://attached_assets/logos/skillfun-logo-1.png"
 type = "image"
 title = "方案 A — 闪电图标 (Lightning Bolt)"
+logical_id = "7e1d45b2-7532-476b-b7ec-9c8718727deb"
 
 [[outputs]]
 id = "eR1Hzy8itbEVj-qnw_gMR"
 uri = "file://attached_assets/logos/skillfun-logo-2.png"
 type = "image"
 title = "方案 B — 五节点网络 (Network Flywheel)"
+logical_id = "79c66236-cdff-4bf0-8375-270cb407937b"
 
 [[outputs]]
 id = "O_Ke6hsmiqDhkKcC92oE0"
 uri = "file://attached_assets/logos/skillfun-logo-3.png"
 type = "image"
 title = "方案 C — 六边形芯片 (Hex Chip)"
+logical_id = "52e623a6-00a8-42b0-9928-ca372f0f6bbd"
 
 [[outputs]]
 id = "j2lgHhthoXlGjy8H9n9Ot"
 uri = "file://.local/outputs/SKILLFUN-MARKET-DECK.pdf"
 type = "pdf"
 title = "SKILLFUN MARKET DECK.pdf"
+logical_id = "0234d3e0-5b6b-47a0-b935-5eee4e0e28ba"

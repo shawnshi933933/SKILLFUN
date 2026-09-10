@@ -1,0 +1,28 @@
+kind = "slides"
+previewPath = "/skillfun-outreach-deck/"
+title = "SKILLFUN OUTREACH DECK"
+description = "A concise seven-slide, product-led presentation introducing SkillFun to external audiences through large visuals, current website screenshots, and a closing economic flywheel."
+version = "1.0.0"
+id = "artifacts/skillfun-outreach-deck"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/skillfun-outreach-deck/" ]
+localPort = 21686
+
+[services.development]
+run = "pnpm --filter @workspace/skillfun-outreach-deck run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/skillfun-outreach-deck", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/skillfun-outreach-deck/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "21686"
+BASE_PATH = "/skillfun-outreach-deck/"

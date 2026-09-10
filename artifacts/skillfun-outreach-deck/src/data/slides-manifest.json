@@ -1,0 +1,58 @@
+[
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90601",
+    "position": 1,
+    "filepath": "src/pages/slides/S01Cover.tsx",
+    "title": "SkillFun",
+    "description": "A Skill is a Programmable Asset",
+    "speakerNotes": "- Open with one sentence: Skills are becoming ownable, composable products.\n- SkillFun is the marketplace layer for that shift.\n- Move quickly to the evolution on the next slide."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90602",
+    "position": 2,
+    "filepath": "src/pages/slides/S02Generations.tsx",
+    "title": "Three Generations of AI Skills",
+    "description": "From discovery to connection to ownership",
+    "speakerNotes": "- SkillHub made Skills discoverable.\n- MCP markets made Skills connectable.\n- SkillFun makes them ownable, bundleable, and monetizable."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90603",
+    "position": 3,
+    "filepath": "src/pages/slides/S03Asset.tsx",
+    "title": "From Skill to Programmable Asset",
+    "description": "GitHub Skill to Skill NFT to encrypted asset",
+    "speakerNotes": "- The source begins as a GitHub Skill.\n- Minting creates a distinct digital asset.\n- The content can be protected while ownership and access remain programmable."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90604",
+    "position": 4,
+    "filepath": "src/pages/slides/S04Creators.tsx",
+    "title": "Creators Mint Skill NFTs",
+    "description": "The creator journey",
+    "speakerNotes": "- Creators start with a real GitHub repository.\n- SkillFun validates the source before minting.\n- Once listed, the Skill can be discovered and bundled."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90605",
+    "position": 5,
+    "filepath": "src/pages/slides/S05Curators.tsx",
+    "title": "Curators Build MCP Products",
+    "description": "The curator journey",
+    "speakerNotes": "- Curators select complementary Skills.\n- A Bundle exposes them through one MCP endpoint.\n- The Curator sets the service price for agent access."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90606",
+    "position": 6,
+    "filepath": "src/pages/slides/S06Agents.tsx",
+    "title": "Agents Connect and Pay",
+    "description": "The agent journey",
+    "speakerNotes": "- Agents discover a Bundle instead of integrating each Skill separately.\n- MCP provides the connection layer.\n- x402 lets the agent pay as part of the request flow."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90607",
+    "position": 7,
+    "filepath": "src/pages/slides/S07Flywheel.tsx",
+    "title": "Economic Flywheel",
+    "description": "The SkillFun growth model",
+    "speakerNotes": "- More useful Skills produce stronger Bundles.\n- Stronger Bundles attract more agent demand.\n- Revenue returns to the participants who expand supply and quality.\n- Close by inviting the audience to scan and explore SkillFun."
+  }
+]
