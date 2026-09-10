@@ -128,7 +128,7 @@ export default function S02Generations() {
 
           <div className="mt-auto pt-[2vh] border-t border-[#0ea5e9]/35">
             <div className="text-[1.7vw] font-display font-bold text-[#bae6fd]">Connections</div>
-            <div className="text-[1.5vw] text-[#69bde2] mt-[0.5vh]">Useful, but platform-owned.</div>
+            <div className="text-[1.5vw] text-[#69bde2] mt-[0.5vh]">Platform-owned.</div>
           </div>
 
           <div className="absolute right-[-2vw] top-1/2 -translate-y-1/2 z-20 text-[#0ea5e9] w-[1.5vw]">
