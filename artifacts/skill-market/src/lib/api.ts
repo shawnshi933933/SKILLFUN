@@ -335,7 +335,13 @@ export const bundlesApi = {
     apiFetch<BundleAnalyticsResponse>(`/bundles/${id}/analytics`),
 
   create: (
-    body: { subdomain: string; name: string; description?: string; meta?: Record<string, unknown> },
+    body: {
+      subdomain: string;
+      name: string;
+      description?: string;
+      servicePrice?: string | null;
+      meta?: Record<string, unknown>;
+    },
     sigHeader: string,
   ) =>
     apiFetch<{ bundle: DbBundle }>("/bundles", {

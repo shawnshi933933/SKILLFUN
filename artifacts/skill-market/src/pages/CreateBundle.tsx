@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
 import Navbar from "@/components/Navbar";
 import { Button } from "@/components/ui/button";
@@ -12,10 +12,14 @@ import {
   Tag, Star, PackageOpen, Coins,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { useSkills } from "@/hooks/use-skills";
+import { useSkills, useMarketTags } from "@/hooks/use-skills";
 import { useEip712Sign } from "@/hooks/use-eip712";
 import { bundlesApi } from "@/lib/api";
 import type { DbSkill } from "@/lib/api";
+import {
+  buildBundleSkillPickerParams,
+  toggleSelectedSkill,
+} from "@/lib/bundle-skill-picker";
 
 // ── Step order ────────────────────────────────────────────────────────────────
 const STEPS = ["Bundle Info", "Select Skills", "Workflow", "Pricing", "Review & Deploy"];
@@ -69,25 +73,6 @@ const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: "most_used", label: "🔥 Most Used" },
 ];
 
-function sortSkills(skills: DbSkill[], sort: SortKey, dir: SortDir): DbSkill[] {
-  const d = dir === "asc" ? 1 : -1;
-  return [...skills].sort((a, b) => {
-    switch (sort) {
-      case "stars":
-        return d * ((a.githubStars ?? 0) - (b.githubStars ?? 0));
-      case "bundles":
-        return d * ((a.bundleCount ?? 0) - (b.bundleCount ?? 0));
-      case "price":
-        return d * (getMeta<number>(a, "basePrice", 0) - getMeta<number>(b, "basePrice", 0));
-      case "most_used":
-        return d * ((a.invocationCount ?? 0) - (b.invocationCount ?? 0));
-      case "newest":
-      default:
-        return d * (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    }
-  });
-}
-
 // ── Main component ────────────────────────────────────────────────────────────
 export default function CreateBundle() {
   const { toast } = useToast();
@@ -110,11 +95,23 @@ export default function CreateBundle() {
 
   // Skill-picker filter / sort state
   const [search, setSearch]         = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [activeTag, setActiveTag]   = useState<string | null>(null);
   const [sortKey, setSortKey]       = useState<SortKey>("newest");
   const [sortDir, setSortDir]       = useState<SortDir>("desc");
+  const [skillPage, setSkillPage]   = useState(1);
+  const [selectedSkills, setSelectedSkills] = useState<DbSkill[]>([]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setSkillPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   function handleSort(key: SortKey) {
+    setSkillPage(1);
     if (key === sortKey) {
       setSortDir(d => d === "asc" ? "desc" : "asc");
     } else {
@@ -123,52 +120,44 @@ export default function CreateBundle() {
     }
   }
 
-  const { data: skillsData, isLoading: skillsLoading } = useSkills({ status: "minted" });
+  const skillParams = useMemo(() => buildBundleSkillPickerParams({
+    page: skillPage,
+    search: debouncedSearch,
+    activeTag,
+    sort: sortKey,
+    dir: sortDir,
+  }), [skillPage, debouncedSearch, activeTag, sortKey, sortDir]);
+  const {
+    data: skillsData,
+    isLoading: skillsLoading,
+    isFetching: skillsFetching,
+    error: skillsError,
+    refetch: refetchSkills,
+  } = useSkills(skillParams);
+  const { data: tagsData } = useMarketTags();
   const availableSkills = skillsData?.skills ?? [];
 
-  // ── Derived filter state ───────────────────────────────────────────────────
-  const allTags = useMemo(() => {
-    const tags = new Set<string>();
-    availableSkills.forEach((s) => {
-      const skillTags = getMeta<string[]>(s, "tags", []);
-      skillTags.forEach((t) => tags.add(t));
-    });
-    return Array.from(tags).sort();
-  }, [availableSkills]);
-
-  const filteredSkills = useMemo(() => {
-    let list = availableSkills;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      list = list.filter(
-        (s) =>
-          skillDisplayName(s).toLowerCase().includes(q) ||
-          s.repoUrl.toLowerCase().includes(q),
-      );
-    }
-    if (activeTag) {
-      list = list.filter((s) => {
-        const tags = getMeta<string[]>(s, "tags", []);
-        return tags.includes(activeTag);
-      });
-    }
-    return sortSkills(list, sortKey, sortDir);
-  }, [availableSkills, search, activeTag, sortKey, sortDir]);
+  // Tags come from the complete confirmed Skill catalog, not the current page.
+  const allTags = useMemo(
+    () => tagsData?.skillTags.map((item) => item.tag) ?? [],
+    [tagsData],
+  );
 
   // ── Helpers ────────────────────────────────────────────────────────────────
   const update = (key: keyof FormData, value: string | number | string[]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
-  const toggleSkill = (id: string) => {
+  const toggleSkill = (skill: DbSkill) => {
+    const id = skill.skillId;
     setForm((f) => ({
       ...f,
       selectedSkillIds: f.selectedSkillIds.includes(id)
         ? f.selectedSkillIds.filter((s) => s !== id)
         : [...f.selectedSkillIds, id],
     }));
+    setSelectedSkills((current) => toggleSelectedSkill(current, skill));
   };
 
-  const selectedSkills   = availableSkills.filter((s) => form.selectedSkillIds.includes(s.skillId));
   const totalBasePrice   = selectedSkills.reduce((sum, s) => sum + getMeta<number>(s, "basePrice", 0), 0);
   const markupAmount     = totalBasePrice * form.markup / 100;
   const curatorEarning   = markupAmount * 0.5 * 0.9;
@@ -356,7 +345,7 @@ export default function CreateBundle() {
                       className="flex items-center gap-1.5 bg-accent/10 border border-accent/20 rounded-lg px-2 py-1 text-xs text-accent"
                     >
                       {skillDisplayName(s)}
-                      <button onClick={() => toggleSkill(s.skillId)} className="hover:text-foreground">
+                      <button type="button" onClick={() => toggleSkill(s)} className="hover:text-foreground">
                         <X className="w-3 h-3" />
                       </button>
                     </div>
@@ -414,7 +403,11 @@ export default function CreateBundle() {
                   <p className="text-[11px] text-muted-foreground mb-1.5 uppercase tracking-wide">Filter by tag</p>
                   <div className="flex flex-wrap gap-1.5">
                     <button
-                      onClick={() => setActiveTag(null)}
+                        type="button"
+                        onClick={() => {
+                          setActiveTag(null);
+                          setSkillPage(1);
+                        }}
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors ${
                         activeTag === null
                           ? "bg-accent/20 border-accent/40 text-accent"
@@ -426,7 +419,11 @@ export default function CreateBundle() {
                     {allTags.map((tag) => (
                       <button
                         key={tag}
-                        onClick={() => setActiveTag(activeTag === tag ? null : tag)}
+                        type="button"
+                        onClick={() => {
+                          setActiveTag(activeTag === tag ? null : tag);
+                          setSkillPage(1);
+                        }}
                         className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
                           activeTag === tag
                             ? "bg-accent/20 border-accent/40 text-accent"
@@ -445,87 +442,130 @@ export default function CreateBundle() {
                 <div className="flex items-center justify-center gap-2 py-10 text-muted-foreground text-sm">
                   <Loader2 className="w-4 h-4 animate-spin" /> Loading skills…
                 </div>
-              ) : availableSkills.length === 0 ? (
+              ) : skillsError ? (
+                <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
+                  <AlertTriangle className="w-6 h-6 text-destructive" />
+                  <span className="text-sm">Couldn&apos;t load Skills. Please try again.</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void refetchSkills()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : (skillsData?.total ?? 0) === 0 && !debouncedSearch && !activeTag ? (
                 <div className="flex flex-col items-center gap-3 py-10 text-muted-foreground">
                   <Package className="w-8 h-8" />
-                  <span className="text-sm">No minted Skills found. Mint a Skill first before creating a Bundle.</span>
+                  <span className="text-sm">No confirmed Skills found. Mint a Skill first before creating a Bundle.</span>
                 </div>
-              ) : filteredSkills.length === 0 ? (
+              ) : availableSkills.length === 0 ? (
                 <div className="flex flex-col items-center gap-3 py-8 text-muted-foreground">
                   <Search className="w-6 h-6" />
                   <span className="text-sm">No skills match your search.</span>
                 </div>
               ) : (
-                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                  {filteredSkills.map((skill) => {
-                    const name        = skillDisplayName(skill);
-                    const description = getMeta<string>(skill, "description", "");
-                    const basePrice   = getMeta<number>(skill, "basePrice", 0);
-                    const invocations = skill.invocationCount ?? 0;
-                    const stars       = skill.githubStars ?? 0;
-                    const bundles     = skill.bundleCount ?? 0;
-                    const isSelected  = form.selectedSkillIds.includes(skill.skillId);
-                    const starsLabel  = stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : String(stars);
-                    return (
-                      <div
-                        key={skill.skillId}
-                        onClick={() => toggleSkill(skill.skillId)}
-                        data-testid={`select-skill-${skill.skillId}`}
-                        className={`flex items-start justify-between p-4 rounded-xl border cursor-pointer transition-all gap-3 ${
-                          isSelected
-                            ? "border-accent/40 bg-accent/10"
-                            : "border-border hover:border-border hover:bg-muted"
-                        }`}
-                      >
-                        {/* Left: checkbox + info */}
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <div className={`w-5 h-5 mt-0.5 shrink-0 rounded border flex items-center justify-center ${isSelected ? "bg-accent border-accent" : "border-border"}`}>
-                            {isSelected && <CheckCircle className="w-3 h-3 text-white" />}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            {/* Name + repo */}
-                            <div className="font-medium text-sm">{name}</div>
-                            <div className="text-xs text-muted-foreground/60 font-mono truncate">{skill.repoUrl}</div>
+                <div className="space-y-3">
+                  <div
+                    key={`${skillPage}:${debouncedSearch}:${activeTag ?? ""}:${sortKey}:${sortDir}`}
+                    className={`space-y-2 max-h-72 overflow-y-auto pr-1 transition-opacity ${skillsFetching ? "opacity-60" : "opacity-100"}`}
+                  >
+                    {availableSkills.map((skill) => {
+                      const name        = skillDisplayName(skill);
+                      const description = getMeta<string>(skill, "description", "");
+                      const basePrice   = getMeta<number>(skill, "basePrice", 0);
+                      const invocations = skill.invocationCount ?? 0;
+                      const stars       = skill.githubStars ?? 0;
+                      const bundles     = skill.bundleCount ?? 0;
+                      const isSelected  = form.selectedSkillIds.includes(skill.skillId);
+                      const starsLabel  = stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : String(stars);
+                      return (
+                        <div
+                          key={skill.skillId}
+                          onClick={() => toggleSkill(skill)}
+                          data-testid={`select-skill-${skill.skillId}`}
+                          className={`flex items-start justify-between p-4 rounded-xl border cursor-pointer transition-all gap-3 ${
+                            isSelected
+                              ? "border-accent/40 bg-accent/10"
+                              : "border-border hover:border-border hover:bg-muted"
+                          }`}
+                        >
+                          {/* Left: checkbox + info */}
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <div className={`w-5 h-5 mt-0.5 shrink-0 rounded border flex items-center justify-center ${isSelected ? "bg-accent border-accent" : "border-border"}`}>
+                              {isSelected && <CheckCircle className="w-3 h-3 text-white" />}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              {/* Name + repo */}
+                              <div className="font-medium text-sm">{name}</div>
+                              <div className="text-xs text-muted-foreground/60 font-mono truncate">{skill.repoUrl}</div>
 
-                            {/* Description */}
-                            {description && (
-                              <p className="text-xs text-muted-foreground mt-1 line-clamp-2 leading-relaxed">{description}</p>
-                            )}
+                              {/* Description */}
+                              {description && (
+                                <p className="text-xs text-muted-foreground mt-1 line-clamp-2 leading-relaxed">{description}</p>
+                              )}
 
-                            {/* Stats row — always shown */}
-                            <div className="flex items-center gap-3 mt-2 flex-wrap">
-                              <span className="flex items-center gap-0.5 text-[11px] text-muted-foreground">
-                                <Star className={`w-3 h-3 ${stars > 0 ? "text-yellow-400 fill-yellow-400" : "text-muted-foreground/40"}`} />
-                                {stars > 0 ? starsLabel : "—"}
-                              </span>
-                              <span className="flex items-center gap-0.5 text-[11px] text-muted-foreground">
-                                <PackageOpen className={`w-3 h-3 ${bundles > 0 ? "text-accent" : "text-muted-foreground/40"}`} />
-                                {bundles > 0 ? `${bundles} bundle${bundles !== 1 ? "s" : ""}` : "—"}
-                              </span>
-                              <span className="flex items-center gap-0.5 text-[11px] text-muted-foreground">
-                                <span className={invocations > 0 ? "text-orange-400" : "text-muted-foreground/40"}>🔥</span>
-                                {invocations > 0 ? invocations.toLocaleString() : "—"}
-                              </span>
+                              {/* Stats row — always shown */}
+                              <div className="flex items-center gap-3 mt-2 flex-wrap">
+                                <span className="flex items-center gap-0.5 text-[11px] text-muted-foreground">
+                                  <Star className={`w-3 h-3 ${stars > 0 ? "text-yellow-400 fill-yellow-400" : "text-muted-foreground/40"}`} />
+                                  {stars > 0 ? starsLabel : "—"}
+                                </span>
+                                <span className="flex items-center gap-0.5 text-[11px] text-muted-foreground">
+                                  <PackageOpen className={`w-3 h-3 ${bundles > 0 ? "text-accent" : "text-muted-foreground/40"}`} />
+                                  {bundles > 0 ? `${bundles} bundle${bundles !== 1 ? "s" : ""}` : "—"}
+                                </span>
+                                <span className="flex items-center gap-0.5 text-[11px] text-muted-foreground">
+                                  <span className={invocations > 0 ? "text-orange-400" : "text-muted-foreground/40"}>🔥</span>
+                                  {invocations > 0 ? invocations.toLocaleString() : "—"}
+                                </span>
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        {/* Right: price or status */}
-                        <div className="text-right shrink-0">
-                          {basePrice > 0 ? (
-                            <>
-                              <div className="font-mono text-sm text-foreground">{basePrice} W0G</div>
-                              <div className="text-xs text-muted-foreground">per auth</div>
-                            </>
-                          ) : (
-                            <Badge variant="outline" className="text-[10px] border-border text-muted-foreground">
-                              Free
-                            </Badge>
-                          )}
+                          {/* Right: price or status */}
+                          <div className="text-right shrink-0">
+                            {basePrice > 0 ? (
+                              <>
+                                <div className="font-mono text-sm text-foreground">{basePrice} W0G</div>
+                                <div className="text-xs text-muted-foreground">per auth</div>
+                              </>
+                            ) : (
+                              <Badge variant="outline" className="text-[10px] border-border text-muted-foreground">
+                                Free
+                              </Badge>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                    <span className="text-xs text-muted-foreground">
+                      {skillsFetching && <Loader2 className="w-3 h-3 mr-1 inline animate-spin" />}
+                      Page {skillPage} of {skillsData?.totalPages ?? 1} · {(skillsData?.total ?? 0).toLocaleString()} Skills
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSkillPage((page) => Math.max(1, page - 1))}
+                        disabled={skillPage <= 1 || skillsFetching}
+                        data-testid="skill-page-previous"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5 mr-1" />
+                        Previous
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSkillPage((page) => page + 1)}
+                        disabled={!skillsData?.hasMore || skillsFetching}
+                        data-testid="skill-page-next"
+                      >
+                        Next
+                        <ArrowRight className="w-3.5 h-3.5 ml-1" />
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -733,6 +773,7 @@ export default function CreateBundle() {
                             setDeployError(null);
                             setCreatedBundleId(null);
                             setForm({ name: "", description: "", workflow: "", tags: [], markup: 15, selectedSkillIds: [], servicePriceW0G: "" });
+                            setSelectedSkills([]);
                           }}
                           data-testid="button-create-another"
                         >
