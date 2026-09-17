@@ -1,13 +1,13 @@
-import marshallAvatar from "@assets/generated_images/skillfun-team-marshall.png";
-import appoippAvatar from "@assets/generated_images/skillfun-team-appoipp.png";
-import steveAvatar from "@assets/generated_images/skillfun-team-steve.png";
-import shawnAvatar from "@assets/generated_images/skillfun-team-shawn.png";
+import marshallAvatar from "@assets/generated_images/skillfun-team-marshall-subtle.png";
+import appoippAvatar from "@assets/generated_images/skillfun-team-appoipp-subtle.png";
+import steveAvatar from "@assets/generated_images/skillfun-team-steve-subtle.png";
+import shawnAvatar from "@assets/generated_images/skillfun-team-shawn-subtle.png";
 
 const members = [
-  { name: "Marshall", role: "BD", image: marshallAvatar, color: "#22D3EE", glow: "rgba(34,211,238,0.2)" },
-  { name: "appoipp", role: "Leader", image: appoippAvatar, color: "#B4A0FF", glow: "rgba(139,92,246,0.24)" },
-  { name: "Steve", role: "Marketing", image: steveAvatar, color: "#FB8B6B", glow: "rgba(251,139,107,0.2)" },
-  { name: "Shawn", role: "Product", image: shawnAvatar, color: "#7DE9DD", glow: "rgba(125,233,221,0.2)" },
+  { name: "Marshall", role: "BD", image: marshallAvatar, color: "#22D3EE" },
+  { name: "appoipp", role: "Leader", image: appoippAvatar, color: "#B4A0FF" },
+  { name: "Steve", role: "Marketing", image: steveAvatar, color: "#D98A72" },
+  { name: "Shawn", role: "Product", image: shawnAvatar, color: "#7DB9AE" },
 ];
 
 export default function S08TeamFunding() {
@@ -43,16 +43,11 @@ export default function S08TeamFunding() {
             className="relative overflow-hidden border bg-[#151720]"
             style={{ borderColor: index === 1 ? "#60459C" : "#343746" }}
           >
-            <div
-              className="absolute inset-x-0 top-0 h-[29vh]"
-              style={{
-                background: `radial-gradient(circle at 50% 55%, ${member.glow}, transparent 68%)`,
-              }}
-            />
             <img
               src={member.image}
               alt=""
               className="relative w-full h-[29vh] object-cover object-center"
+              style={{ filter: "brightness(0.82) saturate(0.72) contrast(0.96)" }}
             />
             <div
               className="absolute left-0 top-0 w-[0.32vw] h-[29vh]"
