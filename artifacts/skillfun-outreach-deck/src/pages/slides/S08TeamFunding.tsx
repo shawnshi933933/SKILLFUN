@@ -6,16 +6,16 @@ const members = [
     bio: "Seasoned entrepreneur and quantitative hedge fund partner with experience at UBS Global AM. TED Talk speaker.",
   },
   {
-    name: "appoipp",
-    role: "Product Manager",
-    color: "#B4A0FF",
-    bio: "AI and Web3 product leader experienced in planning, designing, and launching complex technical products. Aligns user needs, roadmaps, and cross-functional teams into scalable product experiences.",
-  },
-  {
     name: "Steve",
     role: "Head of BD",
     color: "#D98A72",
     bio: "Leads ecosystem partnerships, strategic expansion, and commercialization across AI and Web3. Builds long-term relationships across chains, AI teams, developer communities, and investors to drive integrations and market entry.",
+  },
+  {
+    name: "appoipp",
+    role: "Product Manager",
+    color: "#B4A0FF",
+    bio: "AI and Web3 product leader experienced in planning, designing, and launching complex technical products. Aligns user needs, roadmaps, and cross-functional teams into scalable product experiences.",
   },
   {
     name: "Shawn",
