@@ -74,7 +74,7 @@ export default function S09GTM() {
               <div className="absolute top-[2.5vh] right-[1.4vw] text-[1.1vw] text-[#62677F] uppercase tracking-[0.16em]">
                 Phase
               </div>
-              <div className="mt-[6vh] font-display font-bold text-[2vw] leading-[1.1]" style={{ color: stage.color }}>
+              <div className="mt-[6vh] whitespace-nowrap font-display font-bold text-[1.65vw] leading-none" style={{ color: stage.color }}>
                 {stage.title}
               </div>
               <div className="mt-[2.3vh] font-display font-semibold text-[1.55vw] leading-[1.3]">
