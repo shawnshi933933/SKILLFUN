@@ -44,16 +44,14 @@ export default function S09GTM() {
       <div className="absolute top-0 left-0 right-0 h-[0.15vh] bg-[linear-gradient(90deg,#6D35F2,#22D3EE,transparent)]" />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_68%_at_54%_57%,rgba(109,53,242,0.13),transparent_70%)]" />
 
-      <div className="absolute left-[6vw] right-[6vw] top-[6.5vh] flex items-end justify-between">
-        <div>
-          <div className="text-[#22D3EE] font-display font-semibold text-[1.5vw] tracking-[0.2em] uppercase">
-            Go to Market
-          </div>
-          <h1 className="mt-[1.2vh] font-display font-bold text-[4.2vw] leading-none tracking-[-0.04em]">
-            Win Supply. Embed Distribution. Compound Demand.
-          </h1>
+      <div className="absolute left-[6vw] right-[6vw] top-[6.5vh]">
+        <div className="text-[#22D3EE] font-display font-semibold text-[1.5vw] tracking-[0.2em] uppercase">
+          Go to Market
         </div>
-        <div className="w-[19vw] text-right text-[1.5vw] leading-[1.45] text-[#8E93AE]">
+        <h1 className="mt-[1.2vh] whitespace-nowrap font-display font-bold text-[3.45vw] leading-none tracking-[-0.04em]">
+          Win Supply. Embed Distribution. Compound Demand.
+        </h1>
+        <div className="mt-[1.6vh] text-[1.5vw] leading-[1.45] text-[#8E93AE]">
           Start narrow with high-value workflows, then let real usage reveal the next market.
         </div>
       </div>
