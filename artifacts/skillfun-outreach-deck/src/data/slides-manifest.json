@@ -24,8 +24,16 @@
     "speakerNotes": "- The source begins as a GitHub Skill.\n- Minting creates a distinct digital asset.\n- The content can be protected while ownership and access remain programmable."
   },
   {
-    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90604",
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90608",
     "position": 4,
+    "filepath": "src/pages/slides/S03Encryption.tsx",
+    "title": "Content Stays Private While Agents Use It",
+    "description": "Encrypted Skill content can execute inside a TEE without exposing its source",
+    "speakerNotes": ""
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90604",
+    "position": 5,
     "filepath": "src/pages/slides/S04Creators.tsx",
     "title": "Creators Mint Skill NFTs",
     "description": "The creator journey",
@@ -33,7 +41,7 @@
   },
   {
     "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90605",
-    "position": 5,
+    "position": 6,
     "filepath": "src/pages/slides/S05Curators.tsx",
     "title": "Curators Build MCP Products",
     "description": "The curator journey",
@@ -41,7 +49,7 @@
   },
   {
     "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90606",
-    "position": 6,
+    "position": 7,
     "filepath": "src/pages/slides/S06Agents.tsx",
     "title": "Agents Connect and Pay",
     "description": "The agent journey",
@@ -49,10 +57,18 @@
   },
   {
     "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90607",
-    "position": 7,
+    "position": 8,
     "filepath": "src/pages/slides/S07Flywheel.tsx",
     "title": "Economic Flywheel",
     "description": "The SkillFun growth model",
     "speakerNotes": "- More useful Skills produce stronger Bundles.\n- Stronger Bundles attract more agent demand.\n- Revenue returns to the participants who expand supply and quality.\n- Close by inviting the audience to scan and explore SkillFun."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90609",
+    "position": 9,
+    "filepath": "src/pages/slides/S08Vision.tsx",
+    "title": "Skills Become the Entry Point to AI Demand",
+    "description": "From high-frequency Skill usage to the demand layer for the agent economy",
+    "speakerNotes": ""
   }
 ]
