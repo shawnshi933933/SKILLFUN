@@ -98,7 +98,7 @@ export default function S09GTM() {
           <div className="font-display font-semibold text-[1.35vw] uppercase tracking-[0.16em] text-[#B4A0FF]">
             Beachhead
           </div>
-          <div className="mt-[1vh] font-display font-bold text-[1.8vw]">High-frequency agent workflows</div>
+          <div className="mt-[1vh] font-display font-bold text-[1.6vw] leading-[1.2]">Start with proven workflows</div>
         </div>
         <div className="w-[5vw] text-center text-[2vw] text-[#5C5473]">→</div>
         <div className="flex-1 h-full border border-[#275B61] bg-[#112022] px-[2.2vw] flex items-center">
@@ -106,8 +106,11 @@ export default function S09GTM() {
             <div className="font-display font-semibold text-[1.35vw] uppercase tracking-[0.16em] text-[#22D3EE]">
               Growth loop
             </div>
-            <div className="mt-[1vh] font-display font-bold text-[2vw]">
-              Usage signals commission the next Skills, Bundles, products, and markets.
+            <div className="mt-[0.7vh] font-display font-bold text-[1.9vw]">
+              Real usage reveals what to build next.
+            </div>
+            <div className="mt-[0.5vh] text-[1.35vw] text-[#78A9AA]">
+              More calls → clearer demand → new Skills, Bundles, and products.
             </div>
           </div>
           <div className="ml-auto pl-[2vw] font-display font-bold text-[4vw] text-[#22D3EE]">↻</div>
