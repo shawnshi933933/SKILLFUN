@@ -64,8 +64,24 @@
     "speakerNotes": "- More useful Skills produce stronger Bundles.\n- Stronger Bundles attract more agent demand.\n- Revenue returns to the participants who expand supply and quality.\n- Close by inviting the audience to scan and explore SkillFun."
   },
   {
-    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90609",
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90610",
     "position": 9,
+    "filepath": "src/pages/slides/S08TeamFunding.tsx",
+    "title": "Built to Take Skills to Market",
+    "description": "The SkillFun team and funding",
+    "speakerNotes": "- Four operators cover the core functions needed to bring SkillFun to market: business development, leadership, marketing, and product.\n- SkillFun is backed by $1M from individual investors.\n- The team and capital establish the foundation for the go-to-market plan on the next slide."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90611",
+    "position": 10,
+    "filepath": "src/pages/slides/S09GTM.tsx",
+    "title": "Win Supply. Embed Distribution. Compound Demand.",
+    "description": "SkillFun go-to-market strategy",
+    "speakerNotes": "- Start with strong creators and high-utility starter Bundles.\n- Embed SkillFun into the frameworks, wallets, ecosystems, hackathons, and communities where agents already begin.\n- One-click MCP connection and x402 pay-per-call convert discovery into usage.\n- Invocation and transaction signals reveal what to build next, compounding demand."
+  },
+  {
+    "id": "cbbe7c6e-3c7e-46fa-96bd-465184d90609",
+    "position": 11,
     "filepath": "src/pages/slides/S08Vision.tsx",
     "title": "Skills Become the Entry Point to AI Demand",
     "description": "From high-frequency Skill usage to the demand layer for the agent economy",
