@@ -3,12 +3,7 @@ const members = [
     name: "Marshall",
     role: "Founder",
     color: "#22D3EE",
-    bullets: [
-      "Seasoned Entrepreneur",
-      "Quantitative Hedge Fund Partner",
-      "UBS Global AM",
-      "TED Talk Speaker",
-    ],
+    bio: "Seasoned entrepreneur and quantitative hedge fund partner with experience at UBS Global AM. TED Talk speaker.",
   },
   {
     name: "appoipp",
@@ -56,11 +51,11 @@ export default function S08TeamFunding() {
         </div>
       </div>
 
-      <div className="absolute left-[6vw] right-[6vw] top-[24vh] h-[54vh] grid grid-cols-2 grid-rows-2 gap-[1.4vw]">
+      <div className="absolute left-[6vw] right-[6vw] top-[27vh] h-[45vh] grid grid-cols-4 gap-[1.4vw]">
         {members.map((member, index) => (
           <div
             key={member.name}
-            className="relative overflow-hidden border bg-[#151720] px-[2vw] py-[2.2vh]"
+            className="relative overflow-hidden border bg-[#151720] px-[1.6vw] py-[2.5vh]"
             style={{ borderColor: index === 0 ? "#3C4B55" : "#343746" }}
           >
             <div
@@ -71,37 +66,21 @@ export default function S08TeamFunding() {
               0{index + 1}
             </div>
 
-            <div className="flex items-baseline gap-[1.2vw] pr-[3vw]">
-              <div className="font-display font-bold text-[2.1vw] leading-none">{member.name}</div>
+            <div className="pr-[2vw]">
+              <div className="font-display font-bold text-[2vw] leading-none">{member.name}</div>
               <div
-                className="font-display font-semibold text-[1.15vw] uppercase tracking-[0.14em]"
+                className="mt-[1.3vh] font-display font-semibold text-[1.05vw] uppercase tracking-[0.14em]"
                 style={{ color: member.color }}
               >
                 {member.role}
               </div>
             </div>
 
-            <div className="mt-[1.5vh] h-px bg-[#303342]" />
+            <div className="mt-[1.8vh] h-px bg-[#303342]" />
 
-            {member.bullets ? (
-              <div className="mt-[1.4vh] grid grid-cols-2 gap-x-[1.2vw] gap-y-[0.8vh]">
-                {member.bullets.map((item) => (
-                  <div key={item} className="flex items-start gap-[0.7vw]">
-                    <div
-                      className="mt-[0.65vh] w-[0.38vw] h-[0.38vw] rounded-full shrink-0"
-                      style={{ background: member.color }}
-                    />
-                    <div className="font-display font-semibold text-[1.3vw] leading-[1.35] text-[#D7D8E4]">
-                      {item}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="mt-[1.5vh] max-w-[38vw] text-[1.25vw] leading-[1.45] text-[#9DA3C8]">
-                {member.bio}
-              </p>
-            )}
+            <p className="mt-[2vh] text-[1.08vw] leading-[1.55] text-[#9DA3C8]">
+              {member.bio}
+            </p>
           </div>
         ))}
       </div>
