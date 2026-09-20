@@ -47,6 +47,7 @@ app.use(cors({
       || origin === GALXE_DASHBOARD_ORIGIN;
     callback(null, allowed);
   },
+  methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"],
   credentials: true,
 }));
 app.use(express.json());
