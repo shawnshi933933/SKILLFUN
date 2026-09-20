@@ -33,8 +33,20 @@ app.use(
   }),
 );
 
+const GALXE_DASHBOARD_ORIGIN = "https://dashboard.galxe.com";
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL ?? true,
+  // Galxe validates REST credentials with an OPTIONS preflight from its
+  // dashboard origin. Keep the frontend allow-list intact while admitting
+  // that required preflight origin for the public mint-verification endpoint.
+  origin(origin, callback) {
+    const frontendOrigin = process.env.FRONTEND_URL;
+    const allowed = !origin
+      || !frontendOrigin
+      || origin === frontendOrigin
+      || origin === GALXE_DASHBOARD_ORIGIN;
+    callback(null, allowed);
+  },
   credentials: true,
 }));
 app.use(express.json());

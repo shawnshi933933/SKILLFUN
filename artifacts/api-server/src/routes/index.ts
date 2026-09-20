@@ -13,6 +13,7 @@ import curatorRouter      from "./curator.js";
 import assetsRouter       from "./assets.js";
 import creatorRouter      from "./creator.js";
 import statsRouter        from "./stats.js";
+import galxeRouter        from "./galxe.js";
 
 const router: IRouter = Router();
 
@@ -30,5 +31,6 @@ router.use(curatorRouter);
 router.use(assetsRouter);
 router.use(creatorRouter);
 router.use(statsRouter);
+router.use(galxeRouter);
 
 export default router;

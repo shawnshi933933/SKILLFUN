@@ -52,6 +52,29 @@ the browser wallet. Oracle operator authority should remain limited to that
 claim-verification workflow; server-side minting and cache administration
 require the governance admin wallet.
 
+### Galxe credential verification
+
+Configure an **Import Your Own Data → REST → Single Dimension** credential in
+Galxe with the following values:
+
+| Field | Value |
+| --- | --- |
+| Endpoint | `https://<your-api-host>/api/galxe/skill-mint?address=$address` |
+| Method | `GET` |
+| Header | None |
+| Expression | `function(resp) { return resp && resp.minted === true ? 1 : 0; }` |
+
+The endpoint checks the V3 contract's indexed original minter, not the current
+NFT owner. A transferred Skill therefore continues to count for the wallet
+that minted it. It returns JSON shaped as
+`{ "address": "0x...", "minted": true, "mintCount": 1 }`.
+
+The API explicitly permits Galxe's `https://dashboard.galxe.com` CORS
+preflight. If the production load balancer, WAF, or firewall applies an IP
+allow-list, also allow Galxe's documented outbound IPs: `35.185.209.0` and
+`35.203.155.18`. The endpoint must be publicly reachable over HTTPS on port
+443 (or HTTP on port 80) and return within five seconds.
+
 ## Operational behavior
 
 - **Self-mint remains user-signed.** The API prepares and uploads encrypted
