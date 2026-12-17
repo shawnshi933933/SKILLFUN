@@ -1,14 +1,29 @@
-# SkillFun Deployment Guide (Agent-Executable Runbook)
+# SkillFun Migration & Redeployment Guide (Agent-Executable Runbook)
 
-This document is written for an AI agent or engineer cloning this repository from Git and deploying it to a fresh environment (VPS / Docker / PaaS / new Replit workspace).
+This document is written for an AI agent (e.g., Gemini) or engineer cloning this repository from Git to **migrate and redeploy the web app, API server, and PostgreSQL database** to a new host while **keeping all existing on-chain smart contracts unchanged**.
+
+---
+
+## 0. Scope & Hard Rules (Read First)
+
+1. **DO NOT redeploy or modify smart contracts.**
+   - Leave `contracts/` and `packages/abi/src/addresses.json` completely untouched.
+   - The live 0G Mainnet (`chainId: 16661`) contracts (SkillNFT, SkillFunOracle, Verifier) remain the single source of truth.
+2. **What you ARE migrating and deploying:**
+   - **PostgreSQL database** (migrate existing data + schema from the old `DATABASE_URL` to the new `DATABASE_URL`).
+   - **Backend API + MCP gateway** (`artifacts/api-server`).
+   - **Frontend SPA** (`artifacts/skill-market`).
+3. **Preserve `SESSION_SECRET` verbatim during migration.**
+   - Do **not** generate a new `SESSION_SECRET` when migrating existing data.
+   - `artifacts/api-server/src/services/storage.ts` uses `SESSION_SECRET` to derive legacy/fallback AES-256-GCM keys for decrypting Skill content stored on 0G Storage. Rotating it breaks decryption of existing legacy skills.
+4. **Use `pnpm` only.**
+   - The root `package.json` blocks `npm` and `yarn` in its `preinstall` hook.
 
 ---
 
 ## 1. Repository & Service Architecture
 
 This is a **pnpm monorepo** (Node.js 24, TypeScript 5.9, PostgreSQL 16 + Drizzle ORM).
-
-> **Important:** The root `package.json` enforces `pnpm` in its `preinstall` hook. Do **not** run `npm install` or `yarn`.
 
 ### Production Services
 
@@ -114,9 +129,32 @@ cd <REPO_DIR>
 pnpm install --frozen-lockfile
 ```
 
-### Step 2: Initialize PostgreSQL Schema
+### Step 2: Migrate the PostgreSQL Database (Existing Data + Schema)
 
-Export `DATABASE_URL` and push the Drizzle schema:
+#### Path A — Migrating from the existing database (Recommended)
+
+Dump the existing PostgreSQL database and restore it into the new PostgreSQL instance so all existing Skills, Bundles, mint records, claims, authorizations, and `indexer_checkpoints` are preserved (preserving `indexer_checkpoints` prevents the on-chain event listener from re-scanning old blocks from scratch):
+
+```bash
+# 1. Export from the old database (custom format preserves schema, data, indexes, constraints)
+pg_dump --no-owner --no-acl --format=custom "$OLD_DATABASE_URL" -f skillfun.dump
+
+# 2. Restore into the new PostgreSQL database
+pg_restore --no-owner --no-acl --clean --if-exists -d "$NEW_DATABASE_URL" skillfun.dump
+
+# 3. Remove the local dump file so production data is never committed to Git
+rm -f skillfun.dump
+
+# 4. Build the workspace DB package
+export DATABASE_URL="$NEW_DATABASE_URL"
+pnpm --filter @workspace/db run build
+```
+
+Verify row counts match between old and new databases on core tables (`skills`, `bundles`, `bundle_skills`, `skill_mint_records`, `pending_claims`, `indexer_checkpoints`).
+
+> Only run `pnpm --filter @workspace/db run push` after restoring if the Git code has newer schema columns than the dump. Never run destructive pushes without inspecting the diff first.
+
+#### Path B — Fresh empty database (Only if intentionally starting with zero data)
 
 ```bash
 export DATABASE_URL="postgresql://user:password@host:5432/dbname"
@@ -124,7 +162,7 @@ pnpm --filter @workspace/db run push
 pnpm --filter @workspace/db run build
 ```
 
-> Note: The Express `session` table is automatically created by `api-server` on startup (`ensureSessionTable()` in `artifacts/api-server/src/index.ts`).
+> Note: The Express `session` table is also ensured automatically by `api-server` on startup (`ensureSessionTable()` in `artifacts/api-server/src/index.ts`).
 
 ### Step 3: Build the Backend (`api-server`)
 
